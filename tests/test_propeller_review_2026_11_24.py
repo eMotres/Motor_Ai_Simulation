@@ -303,20 +303,19 @@ def test_6c_blade_count_must_be_an_exact_whole_number():
 
 
 # ---------------------------------------------------------------- 7 S1 ------------------------------------------------------------------
-def test_7a_voltage_check_warm_start_bisects_below_a_stale_hint(monkeypatch):
-    """ok(i) holds from i ~ 30.6 A; a stale hint of 40 A was returned as the answer before the fix."""
-    m = {"psi_map": {"I_A": [0.0, 100.0]}, "voltage": {"m": 1.0, "v_dc_grid": 60.0}, "magnet_ref_temp_C": 20.0, "R_phase_ohm": 0.01}
+def test_7a_voltage_check_ignores_a_stale_hint(monkeypatch):
+    """A hint cannot change the best-angle voltage decision or current."""
+    m = {"psi_map": {"I_A": [0.0, 100.0]}, "voltage": {"m": 1.0, "v_dc_grid": 60.0}, "magnet_ref_temp_C": 20.0, "R_phase_ohm": 0.01,
+         "grid": {"I_A": [0.0, 100.0], "gamma_deg": [[10.0, 10.0]]}}
     v_grid_lim = 60.0 / s1.SQ3
     monkeypatch.setattr(s1, "resistance", lambda mm, t: 0.01)
-    monkeypatch.setattr(s1, "current_cap", lambda mm: 100.0)
-    monkeypatch.setattr(s1, "operating_angle", lambda mm, rpm, i, vlim, tm, r: 10.0 if vlim >= v_grid_lim - 1e-9 else 50.0)
+    monkeypatch.setattr(s1, "operating_angle", lambda mm, rpm, i, vlim, tm, r: 10.0 if vlim >= v_grid_lim - 1e-9 else None)
     monkeypatch.setattr(s1, "dq_state", lambda mm, i, g, tm: {"T": i * math.cos(math.radians(g))})
     monkeypatch.setattr(s1, "phase_voltage", lambda mm, rpm, i, g, tm, r: 1e3)
     cold = s1.voltage_check(m, {}, 10000.0, 20.0, 60.0, 80.0, 40.0)
     warm = s1.voltage_check(m, {}, 10000.0, 20.0, 60.0, 80.0, 40.0, i_hint=40.0)
-    edge = 20.0 * math.cos(math.radians(10.0)) / math.cos(math.radians(50.0))
-    assert cold["status"] == warm["status"] == "deeper_fw"
-    assert cold["I_A"] == pytest.approx(edge, abs=0.02) and warm["I_A"] == pytest.approx(edge, abs=0.02)
+    assert cold == warm
+    assert cold["status"] == "infeasible" and cold["I_A"] is None
 
 
 def test_7b_missing_pwm_loss_refuses_the_point():

@@ -175,7 +175,11 @@ export default function FlightPage() {
         {run && s && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-              {run.warnings.map((w, i) => <Chip key={i} size="small" color="warning" variant="outlined" label={w} sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.25 } }} />)}
+              {run.warnings.filter((w) => !w.startsWith('the requested motor speed was above the best-angle voltage limit in ')
+                && !w.startsWith('the requested motor speed was beyond the available motor map speed in ')
+                && !w.startsWith('it is not known whether these motor points use the best current angle')).map((w, i) => <Chip key={i} size="small" color="warning" variant="outlined" label={w} sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.25 } }} />)}
+              {(s.speed_unreached_steps ?? 0) > 0 && <Tooltip title={t(run.motor.angle_unverified || !run.motor.voltage_limit_modelled ? 'speedMapUnreachedTip' : 'speedUnreachedTip')}><Chip size="small" color="warning" variant="outlined" label={t('speedUnreached', { n: s.speed_unreached_steps })} /></Tooltip>}
+              {run.motor.angle_unverified && <Tooltip title={t('angleUnverifiedTip')}><Chip size="small" color="warning" variant="outlined" label={t('angleUnverified')} /></Tooltip>}
               <Tooltip title={run.motor.source}><Chip size="small" label={t('motorMap', { name: run.motor.source })} sx={{ maxWidth: '100%' }} /></Tooltip>
               {run.motor.labels?.map((l) => <Chip key={l} size="small" label={l} />)}
             </Box>

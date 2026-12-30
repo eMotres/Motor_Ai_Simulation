@@ -499,9 +499,8 @@ def _scale(req: Dict[str, Any], m: Dict[str, Any], d: Dict[str, Any],
                 v_top = v_est * n_max / n_req
                 if v_top > req["dc_bus_v"]:
                     warnings.append(
-                        f"back-EMF at max speed ~{v_top:.0f} V exceeds the "
-                        f"{req['dc_bus_v']:g} V bus: field weakening needed "
-                        "(not verified)")
+                        f"back-EMF at max speed ~{v_top:.0f} V exceeds the {req['dc_bus_v']:g} V bus: "
+                        "speed not reached at this bus voltage: fewer turns or another connection")
     elif not V0:
         warnings.append("base duty has no recorded line voltage: winding not "
                         "sized to the bus")

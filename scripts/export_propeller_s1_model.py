@@ -436,20 +436,6 @@ def _demag(d: Dict[str, Any], t_mag: float) -> Dict[str, Any]:
     return out
 
 
-def _floors(args, rpm: List[float], labels: List[str]) -> Dict[str, Any]:
-    """``{"I_floor_A": [...]}`` from ``--floors`` (JSON ``{rpm: [...], I_floor_A: [...],
-    basis}``: the smallest current that holds the voltage at each speed), or {}."""
-    if not getattr(args, "floors", None):
-        return {}
-    f = _load(args.floors)
-    by = {round(float(r), 1): float(i or 0.0) for r, i in zip(f["rpm"], f["I_floor_A"])}
-    missing = [r for r in rpm if round(r, 1) not in by]
-    if missing:
-        raise SystemExit(f"--floors has no value for {missing} rpm")
-    labels.append("field-weakening floor current per speed (%s)" % f.get("basis", "floors file"))
-    return {"I_floor_A": [by[round(r, 1)] for r in rpm]}
-
-
 def from_full(args) -> Dict[str, Any]:
     d = _load(args.source)
     winding_material = ((d.get("inputs") or {}).get("materials") or {}).get("slot")
@@ -470,6 +456,8 @@ def from_full(args) -> Dict[str, Any]:
     v = _variant(store, args.variant)
     temps = d["inputs"]["temperatures"]
     plan = d["loss_grid"]["plan"]
+    if plan.get("n_max_rpm") is None:
+        raise SystemExit("no speed is reachable at the best current angle")
     t_coil, t_mag, t_cold = float(temps["hot_coil_c"]), float(temps["hot_magnet_c"]), float(temps["cold_c"])
     r_hot = float(plan["R_hot_ohm"])
     ch, cc = d["card"]["constants_hot"], d["card"]["constants_cold"]
@@ -541,8 +529,8 @@ def from_full(args) -> Dict[str, Any]:
                    if "/docs/" in Path(args.source).as_posix() else Path(args.source).name,
                    "snapshot_sha256": d["provenance"].get("snapshot_sha256"),
                    "store_variant": (v or {}).get("id"),
-                   **({"extra_points": [Path(f).name for f in args.extra_points]} if extra else {}),
-                   **({"floors": Path(args.floors).name} if getattr(args, "floors", None) else {})},
+                   **({"extra_points": [Path(f).name for f in args.extra_points]} if extra else {})},
+        "angle_rule": "best",
         "R_phase_ohm": r_hot, "R_temp_C": t_coil,
         **(winding_stamp or ({"winding_material": winding_material} if winding_material else {})),
         "R_phase_winding_ohm": r_hot,
@@ -554,8 +542,7 @@ def from_full(args) -> Dict[str, Any]:
                              "(psi_h - psi_c) / (psi_h (T_h - T_c)): normalised to the hot reference"),
         "torque_factor": _val(d["stage2_3d"]["k_T"]) or 1.0,
         "grid": {"rpm": rpm, "I_A": cur, "T_Nm": table(lambda p: float(p["T_Nm"])), "loss_W": loss,
-                 "gamma_deg": table(lambda p: _val(p.get("gamma"))),
-                 **_floors(args, rpm, labels)},
+                 "gamma_deg": table(lambda p: _val(p.get("gamma")))},
         "loss_groups": groups,
         "mech_W": mech_W,
         "drives": drives,
@@ -572,13 +559,20 @@ def from_full(args) -> Dict[str, Any]:
                    "I_max_basis": "passport demagnetisation current limit at the hot magnet temperature "
                                   f"({t_mag:g} C): {d['demag_limit'].get('how') or d['demag_limit'].get('rule')}",
                    "rpm_max": float(plan["n_max_rpm"]),
-                   "rpm_max_basis": f"passport speed limit at v_nom {plan.get('v_dc')} V, m = {plan.get('m')} "
-                                    "(voltage, characterised field weakening)",
+                   "rpm_max_basis": f"best-angle voltage limit at v_nom {plan.get('v_dc')} V, m = {plan.get('m')}",
                    "magnet_C": float(args.magnet_limit),
                    "magnet_basis": args.magnet_basis},
         "thermal_geom": _geom(args, stack),
         "labels": labels,
     }
+    from motor_ai_sim import propeller_s1 as S1
+    checked = S1.validate_model(m)
+    m["grid"] = checked["grid"]
+    m["drives"] = checked["drives"]
+    best_speed = S1.speed_cap(checked)
+    if best_speed is None:
+        raise ValueError("voltage prevents every speed at the best current angle")
+    m["limits"]["rpm_max"] = best_speed
     return m
 
 
@@ -868,7 +862,6 @@ def main(argv=None) -> int:
     ap.add_argument("--source-name")
     ap.add_argument("--extra-points", action="append",
                     help="full kind: JSON {points: [...]} of extra loss-grid points (record format)")
-    ap.add_argument("--floors", help="full kind: JSON {rpm, I_floor_A, basis} — the field-weakening floor")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     if a.kind == "store" and None in (a.r_ref, a.r_temp, a.coil_c, a.magnet_c, a.flux_coeff):

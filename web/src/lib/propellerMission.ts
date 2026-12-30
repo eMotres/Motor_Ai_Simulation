@@ -248,6 +248,7 @@ export function errorKey(status: number): string {
 export interface Point {
   V_ms: number; thrust_N: number; rpm: number; torque_Nm: number; current_A: number | null; pack_power_W: number | null; motor_eta: number | null;
   T_winding_C: number | null; tip_mach: number; tilt_deg: number | null; verification?: string | null; pack_V?: number | null;
+  angle_unverified?: boolean;
 }
 export interface Failure { rule: string; detail: string; params?: Record<string, string | number | null> }
 

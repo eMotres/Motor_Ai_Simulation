@@ -14,8 +14,8 @@ from motor_ai_sim.passport_v1 import jobs as J
 
 #: Current levels of the static grid, I/I0 (spec 3.1).
 LEVELS = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5)
-#: Field-weakening arm (spec 3.1 item 2) + the d-axis anchor (P04).
-FW_ARM = (35.0, 50.0, 65.0, 80.0)
+#: Flux-map arm (spec 3.1 item 2) + the d-axis anchor (P04).
+FW_ARM = (35.0, 50.0, 65.0, 80.0)  # flux map samples, not operating points
 D_AXIS_ANCHOR = 90.0
 #: MTPA bracket step (spec 3.1 item 1).
 MTPA_STEP = 5.0
@@ -212,7 +212,7 @@ def stage_hot(R, snap, st) -> None:
     for fI in levels:
         I = fI * I0
         for g in FW_ARM:
-            fixed.append(job(I, g, "fw"))
+            fixed.append(job(I, g, "flux map"))
         fixed.append(job(I, D_AXIS_ANCHOR, "d-axis anchor"))
     for fI in levels[-2:]:
         fixed.append(job(fI * I0, -5.0, "gamma=-5 (saturation ridge shift)"))
@@ -418,7 +418,7 @@ def stage_cold(R, snap, st) -> None:
                            "role": "small-signal (bench) probe, I = 2 A"}),
     ]
     for g in COLD_FW:
-        fixed.append(job(I0, g, "cold fw check (P21)"))
+        fixed.append(job(I0, g, "cold flux map (P21)"))
     brk = []
     for fI in COLD_LEVELS:
         gh = round(hm.gamma_mtpa(fI * I0), 2)
@@ -486,7 +486,7 @@ def stage_refine(R, snap, st) -> None:
         jl.append(J.static_job("hot_I%.4g_g%s" % (fI, _g(g)), b, I_rms=fI * I0, gamma_deg=g,
                                magnet_temp_c=Tm, coil_temp_c=Tc, rpm=n0,
                                meta={"set": "hot", "fI": fI, "gamma": g,
-                                     "role": "fw refinement (P04, after the first check pass)"}))
+                                     "role": "flux-map refinement (P04, after the first check pass)"}))
     R.run(jl)
     st["refinement"] = {"points": [list(p) for p in pts],
                         "reason": "first check pass: L20 (2.25·I0, 42.5°) ψ +1.0 %, "
@@ -579,10 +579,13 @@ def stage_loss(R, snap, st) -> None:
     mech0 = LS.mech_losses(rpm=n0, bearings=snap["bearings"], geometry=snap["geometry"],
                            temp_c=None)
     n_mech = _n_mech(mech0)
-    n_elec = hm.max_speed(Rh, vlim, I_pk)
-    n_max = min(n_mech, n_elec)
-    speeds = sorted({round(f * n0, 3) for f in _speed_factors(snap)} | {round(n_max, 0)})
-    speeds = [n for n in speeds if n <= n_max + 1e-6]
+    n_elec = max((hm.max_speed(Rh, vlim, float(I)) or 0.0)
+                 for I in (I_pk * j / 50 for j in range(51)))
+    n_elec = n_elec or None
+    n_max = min(n_mech, n_elec) if n_elec is not None else None
+    speeds = (sorted({round(f * n0, 3) for f in _speed_factors(snap)}
+                     | {round(n_max, 0)}) if n_max is not None else [])
+    speeds = [n for n in speeds if n <= n_max + 1e-6] if n_max is not None else []
     currents = sorted({round(0.5 * I0, 6), round(I0, 6), round(I_pk, 6)})
     plan = []
     jl = []
@@ -591,12 +594,11 @@ def stage_loss(R, snap, st) -> None:
             g, how = hm.operating_gamma(I, n, Rh, vlim)
             row = {"rpm": n, "I": I, "gamma": g, "mode": how}
             if g is not None:
-                jid = "loss_n%.0f_I%.4g" % (n, I / I0)
+                jid, job = _reuse_or_job(R, "loss_best", n, I, g, how,
+                                         b, snap, I0, "loss")
                 row["id"] = jid
-                jl.append(J.loss_job(jid, b, I_rms=I, gamma_deg=round(g, 3), rpm=n,
-                                     magnet_temp_c=Tm, coil_temp_c=Tc, steps=steps,
-                                     meta={"set": "loss", "rpm": n, "I": I,
-                                           "gamma": round(g, 3), "mode": how}))
+                if job:
+                    jl.append(job)
             plan.append(row)
     st["loss_plan"] = {
         "bus": TRAJECTORY_BUS, "v_dc": bus(snap, TRAJECTORY_BUS), "m": m0,
@@ -660,10 +662,13 @@ def stage_loss2(R, snap, st) -> None:
     I_pk, I_pk_src = _peak_current(snap, st)
     lp0 = st["loss_plan"]
     n_mech = float(lp0["n_mech_limit_rpm"])
-    n_elec = hm.max_speed(Rh, vlim, I_pk)
-    n_max = min(n_mech, n_elec)
-    speeds = sorted({round(f * n0, 3) for f in _speed_factors(snap)} | {round(n_max, 0)})
-    speeds = [n for n in speeds if n <= n_max + 1e-6]
+    n_elec = max((hm.max_speed(Rh, vlim, float(I)) or 0.0)
+                 for I in (I_pk * j / 50 for j in range(51)))
+    n_elec = n_elec or None
+    n_max = min(n_mech, n_elec) if n_elec is not None else None
+    speeds = (sorted({round(f * n0, 3) for f in _speed_factors(snap)}
+                     | {round(n_max, 0)}) if n_max is not None else [])
+    speeds = [n for n in speeds if n <= n_max + 1e-6] if n_max is not None else []
     currents = sorted({round(0.5 * I0, 6), round(I0, 6), round(I_pk, 6)})
     plan, jl = [], []
     for n in speeds:
@@ -689,8 +694,6 @@ def stage_loss2(R, snap, st) -> None:
             row["id"] = jid
             if job:
                 jl.append(job)
-        else:
-            row["id"] = tag
         lplan.append(row)
     st["loss_plan2"] = {
         "bus": TRAJECTORY_BUS, "v_dc": bus(snap, TRAJECTORY_BUS), "m": m,
@@ -773,8 +776,8 @@ def stage_loss4(R, snap, st) -> None:
     Stage B): the extra speeds × currents in ``st["loss4_request"]`` (set by
     ``passport_pilot.py run --loss4-speeds/--loss4-currents``), solved exactly
     like loss3 — the same hot temperatures, steps, controller margin and
-    operating-angle rule (MTPA, else fixed-current field weakening up to
-    80°); a (speed, current) the voltage limit cannot reach is recorded
+    operating-angle rule (best current angle at every speed)
+    A (speed, current) the voltage limit cannot reach is recorded
     infeasible, not solved.  ``loss_plan4`` lists the new points only;
     ``loss_plan3`` is left as it is."""
     from motor_ai_sim.passport_v1 import psimap as PM
@@ -847,8 +850,8 @@ def stage_checks(R, snap, st) -> None:
         ("chk_ridge_0.875", 0.875 * I0, hm.gamma_mtpa(0.875 * I0), "MTPA ridge between levels"),
         ("chk_ridge_1.25", 1.25 * I0, hm.gamma_mtpa(1.25 * I0), "MTPA ridge between levels"),
         ("chk_ridge_1.75", 1.75 * I0, hm.gamma_mtpa(1.75 * I0), "MTPA ridge between levels"),
-        ("chk_fw_1.25_72.5", 1.25 * I0, 72.5, "deep field weakening"),
-        ("chk_fw_2.25_57.5", 2.25 * I0, 57.5, "deep field weakening"),
+        ("chk_fw_1.25_72.5", 1.25 * I0, 72.5, "flux map"),
+        ("chk_fw_2.25_57.5", 2.25 * I0, 57.5, "flux map"),
         ("chk_top_2.4_20", 2.4 * I0, 20.0, "highest current"),
         ("chk_top_2.25_42.5", 2.25 * I0, 42.5, "highest current"),
     ]
@@ -856,7 +859,8 @@ def stage_checks(R, snap, st) -> None:
     n_pk = float(pk["rpm"]) if pk else n0
     g_pk, how_pk = hm.operating_gamma(I_pk, n_pk, Rh, vlim)
     st_pts.append(("chk_peak", I_pk, g_pk if g_pk is not None else hm.gamma_mtpa(I_pk),
-                   "peak current at its operating angle (%s)" % how_pk))
+                   ("peak current at its operating angle" if g_pk is not None
+                    else "flux map at peak current")))
     rd = snap["rated_duty"]
     st_pts.append(("chk_duty_rated_g", rd["current_arms"], rd["gamma_deg"],
                    "rated duty current at the duty's gamma"))
@@ -871,7 +875,8 @@ def stage_checks(R, snap, st) -> None:
     jl.append(sj("full_rated_mtpa", I0, m1["gamma_mtpa"], "full period @ rated MTPA vertex",
                  n_periods=1.0))
     jl.append(sj("full_peak", I_pk, g_pk if g_pk is not None else hm.gamma_mtpa(I_pk),
-                 "full period @ peak", n_periods=1.0))
+                 "full period @ peak" if g_pk is not None else "full period flux map",
+                 n_periods=1.0))
     # (c) loss off-grid checks on the trajectory (spec §4 validation)
     lchk = [("lchk_0.75n_0.75I", 0.75 * n0, 0.75 * I0, "mid loss grid"),
             ("lchk_0.35n_peak", 0.35 * n0, I_pk, "low speed, peak current"),
@@ -879,7 +884,8 @@ def stage_checks(R, snap, st) -> None:
     lplan = []
     for jid, n, I, role in lchk:
         g, how = hm.operating_gamma(I, n, Rh, vlim)
-        lplan.append({"id": jid, "rpm": n, "I": I, "gamma": g, "mode": how, "role": role})
+        lplan.append({"id": jid if g is not None else None, "rpm": n, "I": I,
+                      "gamma": g, "mode": how, "role": role})
         if g is not None:
             jl.append(J.loss_job(jid, bl, I_rms=I, gamma_deg=round(g, 3), rpm=n,
                                  magnet_temp_c=Tm, coil_temp_c=Tc, steps=steps,
@@ -889,16 +895,22 @@ def stage_checks(R, snap, st) -> None:
     #     loss runs use fewer steps than the duty, at the duty's own count
     g1, how1 = hm.operating_gamma(I0, n0, Rh, vlim)
     s_chk = 72 if steps == int(snap["rated_duty"]["steps_per_period"])         else int(snap["rated_duty"]["steps_per_period"])
-    jl.append(J.loss_job("lchk_rated_72steps", bl, I_rms=I0, gamma_deg=round(g1, 3), rpm=n0,
-                         magnet_temp_c=Tm, coil_temp_c=Tc, steps=s_chk,
-                         meta={"set": "loss_check", "rpm": n0, "I": I0,
-                               "gamma": round(g1, 3), "mode": how1,
-                               "role": "time-step check (%d vs %d steps)" % (s_chk, steps)}))
+    if g1 is not None:
+        jl.append(J.loss_job("lchk_rated_72steps", bl, I_rms=I0,
+                             gamma_deg=round(g1, 3), rpm=n0,
+                             magnet_temp_c=Tm, coil_temp_c=Tc, steps=s_chk,
+                             meta={"set": "loss_check", "rpm": n0, "I": I0,
+                                   "gamma": round(g1, 3), "mode": how1,
+                                   "role": "time-step check (%d vs %d steps)" % (s_chk, steps)}))
     # (e) the saved duties, re-solved today with their own settings
     duties = [("duty_rated", snap["rated_duty"])]
     if snap.get("peak_duty"):
         duties.append(("duty_peak", snap["peak_duty"]))
     for jid, du in duties:
+        duty_g, duty_reason = hm.operating_gamma(
+            float(du["current_arms"]), float(du["rpm"]), Rh, vlim)
+        if duty_g is None or float(du["gamma_deg"]) > duty_g + 0.25:
+            continue                                  # a duty saved with field weakening is not solved again
         bd = dict(bl)
         bd["component_mesh_mm"] = dict(du["mesh"].get("component_mesh_mm") or {})
         jl.append(J.loss_job(jid, bd, I_rms=du["current_arms"], gamma_deg=du["gamma_deg"],

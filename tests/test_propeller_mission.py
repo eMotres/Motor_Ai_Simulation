@@ -1015,7 +1015,7 @@ def test_the_battery_presets_are_the_resistance_of_a_cell_times_its_capacity():
 
 def test_the_corrected_numbers_carry_a_new_model_version():
     """Review 2026-12-24: a stored run keeps the numbers of the model it was computed with; the page compares its version with this one."""
-    assert pm.MODEL_VERSION == "propeller-mission-2"
+    assert pm.MODEL_VERSION == "propeller-mission-3"
 
 
 def test_the_motor_of_a_mission_is_cooled_by_the_air_of_its_altitude(monkeypatch):

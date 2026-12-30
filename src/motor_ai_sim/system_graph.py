@@ -555,7 +555,7 @@ def build_propeller_s1_graph() -> Dict[str, Any]:
               ins=[("rpm", "rpm"), ("torque", "torque"), ("grid", "passport_grid"), ("T_magnet", "temperature")],
               outs=[("I", "current")], source=S("current_for_torque"), group="motor", in_loop=True),
         _node("voltage", "compute", "Voltage re-check",
-              "Phase voltage at the minimum pack voltage; a deeper field-weakening angle may need more current",
+              "Phase voltage at the minimum pack voltage; use fewer turns, another connection, a strip, or a stronger battery if it is too high",
               ins=[("rpm", "rpm"), ("I", "current"), ("T_magnet", "temperature"), ("T_winding", "temperature"),
                    ("drive", "drive"), ("pack", "pack")], outs=[("I", "current")],
               source=S("voltage_check"), group="motor", in_loop=True),

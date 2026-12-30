@@ -533,9 +533,8 @@ def grid_axes(rec, snap) -> Dict[str, Any]:
     return {"speeds": speeds, "currents": currents, "n_pk": n_pk}
 
 
-def _fw_reason(mode: str) -> str:
-    return ("this current cannot meet the voltage limit (m·V_dc/√3, v_nom) at this speed "
-            "inside the characterised field weakening (γ ≤ 80°): " + str(mode))
+def _voltage_reason() -> str:
+    return "The voltage is not enough at this speed with the best current angle."
 
 
 def operating_points(rec, snap, hm: PM.PsiMap) -> List[Dict[str, Any]]:
@@ -757,10 +756,7 @@ def build_variants(*, machine: str, rec, snap, hm, rows_grid, pwm_fem: Mapping[s
         if key not in cont_cache:
             mt = hm.max_torque_at(n, R_hot, vlim, I_cap)
             if mt.get("T") is None or mt["T"] <= 0:
-                cont_cache[key] = (None, "no continuous operation at this speed: at ≤ %.1f A "
-                                         "the voltage limit (v_nom, m %g) needs γ > 80° — "
-                                         "beyond the characterised field weakening"
-                                   % (I_cap, m_max))
+                cont_cache[key] = (None, _voltage_reason())
             else:
                 mpc = motor_point(rec, snap, hm, rows_grid,
                                   {"rpm": n, "I_A": mt["I"], "gamma_deg": mt["gamma"]})
@@ -810,8 +806,9 @@ def build_variants(*, machine: str, rec, snap, hm, rows_grid, pwm_fem: Mapping[s
                     "gamma_deg": p["gamma_deg"]}
             if m_pt is None:
                 cov["infeasible"].append(p["key"])
-                points[p["key"]] = dict(base, status="infeasible at m = %g: %s"
-                                        % (m_max, _fw_reason(p["gamma_mode"])))
+                points[p["key"]] = dict(base, I_A=None, gamma_deg=None,
+                                        reason="voltage", status="infeasible at m = %g: %s"
+                                        % (m_max, _voltage_reason()))
                 continue
             if m_pt["P_em_W"] is None:
                 cov["infeasible"].append(p["key"])

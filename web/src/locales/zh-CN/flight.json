@@ -61,6 +61,11 @@
   "noRun": "选择电机和螺旋桨，然后点击飞行。",
   "motorMap": "电机图谱：{name}",
   "runChip": "{steps} 步",
+  "speedUnreached": "未达到转速：{n} 步",
+  "speedUnreachedTip": "在最佳电流角下，此转速的电压不足。",
+  "speedMapUnreachedTip": "请求的转速超出了可用电机数据图的范围。",
+  "angleUnverified": "角度未验证",
+  "angleUnverifiedTip": "无法确定这些点是否使用了最佳电流角。",
   "runInfo": "固定步长 {dt} 秒，模型 {model}，输入哈希 {hash}。相同的飞行器和任务得到相同的结果。",
   "saturated": "有电机达到转矩上限（各旋翼步数：{rotors}）。图中的阴影区间表示发生的时刻。",
   "tile": {

@@ -2,10 +2,10 @@
 
 The loss grid is a control TRAJECTORY, not a general loss map [P10]: every
 point stores its actual (i_d, i_q, T, magnet state) and the operating angle
-it was solved at (MTPA below base speed, fixed-current field weakening above,
+it was solved at the best current angle at every speed,
 at the trajectory bus).  Interpolation [G11]: per loss group, between the two
 neighbouring speed points of a current row, P = a·n^k with k fitted on those
-two points (a local interpolant, never a law through FW, never extrapolated
+two points (a local interpolant, never a law through unavailable voltage points, never extrapolated
 past the grid's speed range); linear in I between the current rows; DC copper
 is not interpolated (analytic I²·R(T) of the solved winding).
 """

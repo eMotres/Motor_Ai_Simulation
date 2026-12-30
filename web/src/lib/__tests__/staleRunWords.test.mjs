@@ -9,6 +9,9 @@ test('a run of another operating point says which one', () => {
 });
 
 test('the other reasons keep their words', () => {
+  assert.equal(staleRunWords({ superseded: { reason: 'before_best_angle' } }),
+    'Solved with field weakening, which is not used any more; solve it again.');
+  assert.equal(staleRunWords({ superseded: { reason: 'before_best_angle' } }, 'translated reason'), 'translated reason');
   assert.equal(staleRunWords({ superseded: { reason: 'before_gap_fix' } }), 'solved before the air-gap heat-transfer correction');
   assert.equal(staleRunWords({}), 'solved on a different build/materials');
   assert.match(staleRunWords({ superseded: { reason: 'before_coil_placement' } }), /before 26 December 2026 .*coils.*solve it again/);

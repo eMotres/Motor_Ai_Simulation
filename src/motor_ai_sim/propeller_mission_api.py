@@ -45,6 +45,41 @@ ENTRY_FIELDS = frozenset({"id", "name", "diameter_mm", "die", "config", "kind", 
                           "I_max_A", "unusable"})
 
 
+def _older_model(version: Any) -> bool:
+    """Unknown and older mission versions predate the best-angle rule; newer versions do not."""
+    current = re.fullmatch(r"propeller-mission-(\d+)", pm.MODEL_VERSION)
+    stored = re.fullmatch(r"propeller-mission-(\d+)", str(version or ""))
+    return bool(current and (not stored or int(stored.group(1)) < int(current.group(1))))
+
+
+def _has_old_angle_point(value: Any) -> bool:
+    """Recognise legacy point values, including those nested in candidate and refined results."""
+    if isinstance(value, dict):
+        if value.get("fw_floor") is True or value.get("deeper_fw") is True:
+            return True
+        return any(_has_old_angle_point(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_old_angle_point(item) for item in value)
+    return value in ("deeper_fw", "fw_floor") if isinstance(value, str) else False
+
+
+def _mark_before_best_angle(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Annotate an old served run only; neither its values nor its stored bytes change."""
+    if not _older_model(doc.get("version")) or doc.get("status") not in ("done", "stopped") or not doc.get("result"):
+        return doc
+    motor = doc.get("motor") or {}
+    die, config = motor.get("die"), motor.get("config")
+    if die and config:
+        from motor_ai_sim import config_archive
+        if config_archive.is_archived(str(die), str(config)):
+            return doc
+    if doc.get("angle_rule") == "best" and not _has_old_angle_point(doc.get("result")):
+        return doc
+    marked = dict(doc)
+    marked["superseded"] = {"reason": "before_best_angle"}
+    return marked
+
+
 def _runs_dir() -> Path:
     return workspace.root() / "propeller_designs" / RUN_DIR
 
@@ -392,7 +427,7 @@ def _read_run(folder: Path, run_id: str) -> Optional[Dict[str, Any]]:
     "interrupted", and the page stopped following a finished run).  So any other answer than "queued" / "running" looks a second time."""
     for second in (False, True):
         try:
-            return json.loads((folder / (run_id + ".run.json")).read_text(encoding="utf-8"))
+            return _mark_before_best_angle(json.loads((folder / (run_id + ".run.json")).read_text(encoding="utf-8")))
         except FileNotFoundError:
             pass
         try:
@@ -465,6 +500,7 @@ def list_runs() -> Dict[str, Any]:
                     "motor": {k: (j.get("motor") or {}).get(k) for k in ("name", "kind", "die", "config", "card_id")},
                     "done": j.get("done"), "total": j.get("total") or (res.get("counts") or {}).get("total"),
                     "best": ({"name": top.get("name"), "value": top.get("objective_value"), "turns": top.get("turns")} if top else None),
-                    "refined": ({"value": ref.get("best_value"), "gain_pct": ref.get("gain_pct")} if ref else None), "error": j.get("error")})
+                    "refined": ({"value": ref.get("best_value"), "gain_pct": ref.get("gain_pct")} if ref else None), "error": j.get("error"),
+                    **({"superseded": j["superseded"]} if j.get("superseded") else {})})
     out.sort(key=lambda r: str(r.get("created_utc") or ""), reverse=True)
     return {"runs": out, "note": pm.NOTE, "keep": KEEP_RUNS}

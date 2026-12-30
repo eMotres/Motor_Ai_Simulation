@@ -61,6 +61,11 @@
   "noRun": "Choose a motor and a propeller, then press Fly.",
   "motorMap": "Motor map: {name}",
   "runChip": "{steps} steps",
+  "speedUnreached": "Speed not reached: {n} steps",
+  "speedUnreachedTip": "The voltage is not enough at this speed with the best current angle.",
+  "speedMapUnreachedTip": "The requested speed is beyond the available motor map.",
+  "angleUnverified": "Angle unverified",
+  "angleUnverifiedTip": "It is not known whether these points use the best current angle.",
   "runInfo": "Fixed step {dt} s, model {model}, input hash {hash}. The same vehicle and mission give the same run.",
   "saturated": "A motor reached its torque limit (steps per rotor: {rotors}). The shaded bands in the charts mark when.",
   "tile": {

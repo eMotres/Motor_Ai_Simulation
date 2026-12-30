@@ -1468,7 +1468,9 @@ const ConfiguratorPanel: React.FC = () => {
       ? [tx('configurePropeller.s1TipBoard', { cooling: tx(s1BoardCoolingKey(drv.board_cooling)), build: boardTxt })] : [];
     if (s1Info.kind === 'none') {
       return { text: tx('configurePropeller.s1None', { prop, binding: tx(s1Info.bindingKey) }),
-               tip: [tx('configurePropeller.s1NoneTip', { ambient: fmt(ambient, 0) }), ...boardTip].join(' ') };
+               tip: [tx('configurePropeller.s1NoneTip', { ambient: fmt(ambient, 0) }),
+                 ...(s1Info.reasonKey ? [tx(s1Info.reasonKey)] : []),
+                 ...(s1Info.angleUnverifiedKey ? [tx(s1Info.angleUnverifiedKey)] : []), ...boardTip].join(' ') };
     }
     const L = s1Info.limit;
     const lim = s1?.limits;
@@ -2389,6 +2391,7 @@ ${s1Text.text}` : '';
               torque: (p.T0_Nm ?? 0).toFixed((p.T0_Nm ?? 0) < 10 ? 1 : 0), rpm: p.rpm0 ?? '?' })}>
               <Typography sx={{ fontSize: 12, fontWeight: 800, color: 'var(--text-1)' }}>{ref.name}</Typography>
             </Tooltip>
+            {ref.card?.superseded?.reason === 'before_best_angle' && <Tooltip title={tx('configure.beforeBestAngleTip')}><Box component="span" sx={{ color: '#b45309', fontSize: 12, fontWeight: 700 }}>{tx('configure.beforeBestAngleMark')}</Box></Tooltip>}
           </Box>
           {ref.referenceOnly && (
             <Alert severity="warning" sx={{ mb: 1.5, py: 0, fontSize: 12 }}>

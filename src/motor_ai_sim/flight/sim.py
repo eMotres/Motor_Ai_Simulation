@@ -21,7 +21,7 @@ from motor_ai_sim.flight import mission as ms
 from motor_ai_sim.flight.models import (RPM2RAD, AxialPropeller, CatalogPropeller, FlightError, LinearMotor, Pack, PowerLawPropeller, S1Motor)
 from motor_ai_sim.flight.rotation import expm_so3, hat, orthonormal_error, reorthonormalise
 
-MODEL_VERSION = "flight-1"
+MODEL_VERSION = "flight-2"
 MAX_STEPS = 400_000                 # a batch job (minutes of CPU)
 #: the API worker's share: measured on us1 2026-12-01, 0.4-0.5 ms per step (1 cpu, container) -> 40 000 steps ~ 20 s
 API_MAX_STEPS = 40_000
@@ -175,7 +175,7 @@ def _deriv(y, R, v_bus, V, dt_unused, q_motor):
     va = V["inflow"](v, R) if prop.inflow_modelled else [0.0] * n
     thrust = np.array([prop.thrust(o, a) for o, a in zip(om, va)])
     qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
-    qmax = np.array([motor.max_torque(o, v_bus) for o in om])
+    qmax = np.array([motor.max_torque(o, v_bus) or 0.0 for o in om])            # None = above the reachable speed: the drive gives no torque there
     qlo = -V["drive"]["brake_fraction"] * qmax
     q_eff = np.minimum(np.maximum(q_motor, qlo), qmax)
     f_body = sum(thrust[i] * V["axes"][i] for i in range(n))
@@ -250,7 +250,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
     series: Dict[str, List[Any]] = {k: [] for k in ("t", "psi", "pos_err_m", "x", "rpm", "I_phase_A", "P_elec_W", "Q_Nm", "torque_margin", "V_bus", "I_bus_A", "soc", "tilt_deg")}
     every = max(1, n_steps // max(1, log_points))
     stat = {"sat_alloc_steps": 0, "sat_torque_steps": 0, "max_psi": 0.0, "pos_sq": 0.0, "pos_max": 0.0, "v_min": 1e9, "i_phase_max": 0.0,
-            "i_bus_max": 0.0, "ext_steps": 0, "descent_steps": 0, "edgewise_steps": 0, "i_phase_ext_max": 0.0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
+            "i_bus_max": 0.0, "ext_steps": 0, "speed_unreached_steps": 0, "descent_steps": 0, "edgewise_steps": 0, "i_phase_ext_max": 0.0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
     st_pack = pack.state(0.0)
     for k in range(n_steps + 1):
         t = k * dt
@@ -269,12 +269,18 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
             stat["edgewise_steps"] += 1 if v_perp / (om_ref * prop.D / 2.0) > 0.1 else 0
         om_cmd = np.array([min(prop.omega_for_thrust(tt, a), prop.rpm_max * RPM2RAD if prop.rpm_max else 1e9) for tt, a in zip(thr, va)])
         v_bus = st_pack["V_V"] if st_pack["ok"] else pack.v_open(pack.soc())
+        speed_unreached = [False] * n
+        if isinstance(motor, S1Motor):
+            # a demand above the reachable speed is counted and held AT that speed, where the motor still has a computed point
+            om_lim = motor.speed_limit(v_bus)
+            speed_unreached = [bool(c > om_lim * (1.0 + 1e-9)) for c in om_cmd]
+            om_cmd = np.minimum(om_cmd, om_lim)
         qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
         cmd_q = qp + kw * (om_cmd - om)
         # electrical side of this step (held over the step)
-        qmax = np.array([motor.max_torque(o, v_bus) for o in om])
+        qmax = np.array([motor.max_torque(o, v_bus) or 0.0 for o in om])
         el = [motor.electrical(om[i], float(np.clip(Qm[i], -qmax[i], qmax[i])), v_bus) for i in range(n)]
-        p_el = sum(e["P_elec_W"] for e in el) + V["drive"]["avionics_W"]
+        p_el = sum(e["P_elec_W"] or 0.0 for e in el) + V["drive"]["avionics_W"]
         st_pack = pack.state(p_el)
         if not st_pack["ok"] and stat["pack_fail_t"] is None:
             stat["pack_fail_t"] = t
@@ -285,9 +291,10 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         stat["pos_sq"] += pos_err ** 2
         stat["pos_max"] = max(stat["pos_max"], pos_err)
         stat["v_min"] = min(stat["v_min"], v_bus)
-        stat["ext_steps"] += 1 if any(e.get("extrapolated") for e in el) else 0
-        stat["i_phase_max"] = max([stat["i_phase_max"]] + [e["I_phase_A"] for e in el if not e.get("extrapolated")])
-        stat["i_phase_ext_max"] = max([stat["i_phase_ext_max"]] + [e["I_phase_A"] for e in el if e.get("extrapolated")])
+        stat["speed_unreached_steps"] += 1 if any(speed_unreached) else 0
+        stat["ext_steps"] += 1 if any(speed_unreached) or any(e.get("extrapolated") for e in el) else 0
+        stat["i_phase_max"] = max([stat["i_phase_max"]] + [e["I_phase_A"] for e in el if not e.get("extrapolated") and e["I_phase_A"] is not None])
+        stat["i_phase_ext_max"] = max([stat["i_phase_ext_max"]] + [e["I_phase_A"] for e in el if e.get("extrapolated") and e["I_phase_A"] is not None])
         stat["i_bus_max"] = max(stat["i_bus_max"], i_bus)
         stat["e_draw_J"] += (st_pack["P_draw_W"] if st_pack["ok"] else p_el) * dt
         stat["sat_alloc_steps"] += 1 if sat_a else 0
@@ -361,10 +368,21 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         warnings.append("placeholder frame inputs (not data): " + ", ".join(ph))
     if not motor.summary().get("voltage_limit_modelled", True):
         warnings.append("motor voltage limit not modelled (no v_ref for the S1 map)")
+    if motor.summary().get("angle_unverified"):
+        warnings.append("it is not known whether these motor points use the best current angle")
     if motor.summary().get("estimate"):
         warnings.append("motor model is an estimate (%s), not a stored S1 model" % motor.summary()["estimate"])
     if stat["ext_steps"]:
-        warnings.append("the motor map was extrapolated in %d step(s): the current and power there are the nearest map value, not a computed point" % stat["ext_steps"])
+        warnings.append("the motor map was outside its computed region in %d step(s)" % stat["ext_steps"])
+    if stat["speed_unreached_steps"]:
+        checked_angle = (isinstance(motor, S1Motor) and motor.m.get("psi_map")
+                         and not motor.m.get("angle_unverified")
+                         and (motor.m.get("voltage") or {}).get("m")
+                         and (motor.m.get("voltage") or {}).get("v_dc_grid")
+                         and motor.v_ref)
+        wording = ("above the best-angle voltage limit" if checked_angle
+                   else "beyond the available motor map speed")
+        warnings.append("the requested motor speed was %s in %d step(s)" % (wording, stat["speed_unreached_steps"]))
     if stat["pack_fail_t"] is not None:
         warnings.append("the pack could not deliver the requested power from t = %.3f s" % stat["pack_fail_t"])
     summary = {
@@ -372,7 +390,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         "final_attitude_error_psi": series["psi"][-1], "final_pos_err_m": series["pos_err_m"][-1],
         "min_bus_voltage_V": stat["v_min"], "peak_phase_current_A": stat["i_phase_max"], "peak_phase_current_extrapolated_A": stat["i_phase_ext_max"] or None, "peak_bus_current_A": stat["i_bus_max"],
         "allocation_saturated_steps": stat["sat_alloc_steps"], "torque_limited_steps": stat["sat_torque_steps"],
-        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "axial_descent_steps": stat["descent_steps"], "edgewise_steps": stat["edgewise_steps"], "map_extrapolated_steps": stat["ext_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
+        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "axial_descent_steps": stat["descent_steps"], "edgewise_steps": stat["edgewise_steps"], "map_extrapolated_steps": stat["ext_steps"], "speed_unreached_steps": stat["speed_unreached_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
         "flight_time_at_mean_power_min": usable_J / p_mean / 60.0 if p_mean > 0 else None,
         "soc_end": pack.soc(), "orthonormality_max": stat["orth_max"], "hover_trim": trim}
     return {"schema": "flight-run-1", "model": MODEL_VERSION, "note": NOTE, "dt_s": dt, "steps": n_steps, "integrator": "RK4, fixed step, attitude by exponential map",

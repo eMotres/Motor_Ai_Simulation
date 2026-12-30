@@ -68,7 +68,9 @@ interface RunChipsProps {
 }
 
 /** One chip per stored source of the point (Sine, PWM, …); the shown one is filled. */
-export const RunChips: React.FC<RunChipsProps> = ({ runs, pick, busy, onPick }) => (
+export const RunChips: React.FC<RunChipsProps> = ({ runs, pick, busy, onPick }) => {
+  const { t } = useTranslation('simulation');
+  return (
   <>
     {runs.map((r) => {
       const on = r.drive === pick;
@@ -79,7 +81,7 @@ export const RunChips: React.FC<RunChipsProps> = ({ runs, pick, busy, onPick }) 
             + (r.f_switch_hz ? ` · carrier ${(Number(r.f_switch_hz) / 1000).toFixed(1)} kHz` : '')
             + (r.steps ? ` · ${r.steps} steps/period` : '')
             + (r.ripple_pct != null ? ` · ripple ${Number(r.ripple_pct).toFixed(1)} %` : '')
-            + (r.stale ? ` · ⚠ ${staleRunWords(r)}` : '')}>
+            + (r.stale ? ` · ⚠ ${staleRunWords(r, t('beforeBestAngle'))}` : '')}>
           <Box component="span" onClick={() => onPick(r.drive)}
             sx={{ fontSize: 10.5, fontWeight: 600, px: 0.7, py: '1px',
                   borderRadius: '3px', cursor: busy ? 'wait' : 'pointer',
@@ -96,4 +98,5 @@ export const RunChips: React.FC<RunChipsProps> = ({ runs, pick, busy, onPick }) 
       );
     })}
   </>
-);
+  );
+};

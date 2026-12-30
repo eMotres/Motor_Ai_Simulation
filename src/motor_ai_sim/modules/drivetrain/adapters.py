@@ -62,11 +62,16 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
 
     Envelope: at each grid speed the largest shaft torque over the passport's current grid
     up to the current cap, at the model's reference magnet temperature, minus bearing +
-    windage.  The VOLTAGE limit is NOT in this envelope (S1 applies it point by point), so
-    the envelope can read high near the speed cap - ``peak_basis`` says so.  Efficiency:
+    windage.  The S1 best-angle voltage boundary limits verified models.  Efficiency:
     shaft output / (shaft output + motor losses) at the reference winding and magnet
     temperatures, sine drive, controller losses excluded."""
-    rpm_ax = [float(r) for r in m["grid"]["rpm"] if float(r) <= s1.speed_cap(m) + 1e-9]
+    speed_limit = s1.speed_cap(m)
+    if speed_limit is None:
+        raise ValueError("motor model: voltage prevents every speed at the best current angle")
+    rpm_ax = [float(r) for r in m["grid"]["rpm"] if float(r) <= speed_limit + 1e-9]
+    ends_by_voltage = s1._voltage_ends_range(m)
+    if ends_by_voltage and rpm_ax:                      # the torque falls steeply up to the end of the range: five rows there
+        rpm_ax += [rpm_ax[-1] + (speed_limit - rpm_ax[-1]) * f for f in (0.2, 0.4, 0.6, 0.8, 0.98)]
     t_m, t_w = float(m["magnet_ref_temp_C"]), float(m["R_temp_C"])
     cap = s1.current_cap(m)
     cur = [float(i) for i in m["grid"]["I_A"] if float(i) <= cap + 1e-9] + [cap]
@@ -77,9 +82,18 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
         return s1._mech_W(m, r) / w if w > 0 else 0.0
 
     peak: List[float] = []
+    available_rpm: List[float] = []
     for r in rpm_ax:
-        vals = [s1.em_torque(m, r, i, t_m) for i in cur]
-        peak.append(max(0.0, max([v for v in vals if v is not None] or [0.0]) - mech_torque(r)))
+        top = s1.voltage_current(m, r) if ends_by_voltage else None
+        vals = [s1.em_torque(m, r, i, t_m) for i in cur + ([top] if top else [])]
+        valid = [v for v in vals if v is not None]
+        if not valid:
+            break  # the IR cannot represent a hole in a speed curve
+        available_rpm.append(r)
+        peak.append(max(0.0, max(valid) - mech_torque(r)))
+    rpm_ax = available_rpm
+    if len(rpm_ax) < 2 or max(peak) <= 0:
+        raise ValueError("S1 model has no two reachable speed rows with positive torque")
     t_top = max(peak)
     t_ax = [t_top * (k + 1) / n_torque for k in range(n_torque)]
     eta: List[List[Optional[float]]] = []
@@ -104,8 +118,8 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
     return MotorPerformanceIR(
         id=id or f"{die}:{cfg}", name=name or f"{die} {cfg}".strip(),
         speed_rpm=rpm_ax, torque_peak_Nm=peak,
-        peak_basis="passport torque grid, largest value up to the current cap at the reference magnet "
-                   "temperature, minus bearing + windage; the voltage limit is not applied here (S1 applies it)",
+        peak_basis="passport best-angle torque grid, largest reachable value up to the current cap at the reference magnet "
+                   "temperature, minus bearing + windage; the best-angle voltage limit is applied when verified",
         efficiency=EfficiencyMap(speed_rpm=rpm_ax, torque_Nm=t_ax, eta=eta,
                                  basis="shaft output / (shaft output + motor losses), reference winding and magnet "
                                        "temperatures, sine drive, controller losses excluded"),
@@ -114,7 +128,8 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
         mass_kg=mass_kg, rotor_inertia_kg_m2=rotor_inertia_kg_m2, shaft=shaft, s1_available=True,
         source=ModelSource(kind="fem", reference=f"motor passport S1 model {die} / {cfg}",
                            validated_against=None),
-        basis={"torque_peak_Nm": "passport torque grid (2-D FEM, energy torque) x torque_factor x flux factor",
+        basis={"torque_peak_Nm": ("stored torque grid; current angle unverified" if m.get("angle_unverified") else
+                                   "passport best-angle torque grid (2-D FEM, energy torque) x torque_factor x flux factor"),
                "efficiency": "passport loss grid + R(T); see efficiency.basis",
                **({"mass_kg": "given by the caller (catalogue)"} if mass_kg else {}),
                **({"rotor_inertia_kg_m2": "given by the caller (catalogue)"} if rotor_inertia_kg_m2 else {})},

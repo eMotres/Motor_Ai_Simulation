@@ -1261,7 +1261,7 @@ def _shared_source(src: Any) -> bool:
 
 
 #: the code a stored Configure answer is computed by: a deploy that changes it invalidates every stored answer
-_CONFIGURE_CODE = ("routes/catalog.py", "configure_limits.py", "configure_load.py", "configure_anchor.py",
+_CONFIGURE_CODE = ("routes/catalog.py", "best_angle.py", "configure_limits.py", "configure_load.py", "configure_anchor.py",
                    "propeller_s1.py", "propeller.py", "cooling_options.py", "passport_store.py", "duty_class.py",
                    "duty_results.py", "applications.py", "routes/propellers.py", "modules/motor_mass.py",
                    "bearings.py", "duty_kind.py", "thermal_settings.py")

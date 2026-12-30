@@ -325,7 +325,7 @@ def get_s1_route(prop_id: str,
 
 #: the code an S1 answer is computed by: a deploy that changes it invalidates every stored answer
 #: (``passport_v1/stage3.py`` = the board's current limit in the propeller wash)
-_S1_CODE = ("propeller_s1.py", "propeller.py", "simulation/cooling_models.py", "passport_v1/stage3.py", "routes/propellers.py")
+_S1_CODE = ("propeller_s1.py", "propeller.py", "best_angle.py", "simulation/cooling_models.py", "passport_v1/stage3.py", "routes/propellers.py")
 
 
 def s1_answer(prop_id: str, die: str, config: str, *, ambient_c: float = 25.0, altitude_m: float = 0.0,

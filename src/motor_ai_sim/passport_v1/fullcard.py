@@ -439,6 +439,9 @@ def cooling_block(full_dir: Path, M: str, studies: Sequence[Mapping[str, Any]], 
                                     "is cooler than the reference"}
                     row["s1"]["card_at_hot_reference"] = blk
                     row["s1"].setdefault("card", blk)
+                else:
+                    row["s1"]["card_at_hot_reference"] = {"T_Nm": None,
+                        "P_shaft_W": None, "gamma_deg": None, "reason": "voltage"}
         else:
             lim = cp.get("limited") or {}
             ttl = cp.get("time_to_limit") or {}
@@ -598,6 +601,8 @@ def lumped_cooling(rec, snap, hm, rows_grid, kT: float, spec_m: Mapping[str, Any
                 T = hm.at_Ig(Ic, gg)["T"] * (S3.k_state_at(rec["loss_grid"]["points"], n, Ic)
                                              or 1.0) * kT
                 row.update({"T_Nm": T, "P_shaft_W": T * 2 * math.pi * n / 60.0 - (mp["P_mech_W"] or 0.0)})
+            else:
+                row.update({"T_Nm": None, "P_shaft_W": None, "reason": "voltage"})
             row.update({k: stt[k] for k in ("T_winding_C", "T_magnet_C", "T_housing_C", "h_W_m2K",
                                             "air_speed_ms")})
             row["limiting"] = ("winding" if stt["T_winding_C"] >= W_LIM - 0.5 else
@@ -863,23 +868,32 @@ def build_full(work: Path, repo: Path, M: str, machine_meta: Mapping[str, Any],
         vb = float(snap["battery"]["v_" + which])
         vl = PM.v_phase_limit(vb, float(lg["m"]))
         vl_eff = vl / (kpsi or 1.0)
-        nmax = min(hm.max_speed(R_hot, vl_eff, I_pk),
+        n_elec = max((hm.max_speed(R_hot, vl_eff, float(I)) or 0.0)
+                     for I in np.linspace(0.0, I_pk, 51))
+        nmax = min(n_elec,
                    float(lg.get("n_mech_limit_rpm") or float("inf")),
                    float(rec["mechanical"].get("limit_speed_sf1_rpm") or float("inf")))
         pts = []
         emax = float(((snap.get("plan") or {}).get("envelope_max_factor")) or 4.0)
-        for n in np.linspace(max(0.05 * n0, 50.0), min(nmax, emax * n0), 36):
+        n_start = max(0.05 * n0, 50.0)
+        n_stop = min(nmax, emax * n0)
+        for n in (np.linspace(n_start, n_stop, 36) if n_stop >= n_start else ()):
             mt = hm.max_torque_at(float(n), R_hot, vl_eff, I_pk)
             if mt.get("T") is None:
-                continue
+                pts.append({"rpm": float(n), "T_map": None, "I": None,
+                            "gamma": None, "T_card": None, "k_state": None,
+                            "reason": "voltage"})
+                break
             k = S3.k_state_at(rec["loss_grid"]["points"], float(n), mt["I"])
             pts.append({"rpm": float(n), "T_map": mt["T"], "I": mt["I"], "gamma": mt["gamma"],
                         "T_card": mt["T"] * (k or 1.0) * kT, "k_state": k})
         cont = []
-        for n in np.linspace(max(0.05 * n0, 50.0), min(nmax, emax * n0), 36):
+        for n in (np.linspace(n_start, n_stop, 36) if n_stop >= n_start else ()):
             g, _ = hm.operating_gamma(I0, float(n), R_hot, vl_eff)
             if g is None:
-                continue
+                cont.append({"rpm": float(n), "T_card": None,
+                             "reason": "voltage"})
+                break
             k = S3.k_state_at(rec["loss_grid"]["points"], float(n), I0)
             cont.append({"rpm": float(n), "T_card": hm.at_Ig(I0, g)["T"] * (k or 1.0) * kT})
         env3[which] = {"v_dc": vb, "v_phase_limit_V": vl, "v_limit_3d_V": vl_eff,
@@ -891,24 +905,29 @@ def build_full(work: Path, repo: Path, M: str, machine_meta: Mapping[str, Any],
     # efficiency map at the shaft (sine drive) on the characterised region
     speeds = list(np.linspace(min(lg["speeds"]), max(lg["speeds"]), 24))
     cur = list(np.linspace(min(lg["currents"]), max(lg["currents"]), 14))
-    T_ax, eta = [], []
+    T_ax, eta, eta_reasons = [], [], []
     vlim = float(lg["v_phase_limit_V"])
     for n in speeds:
-        col = []
+        col, reasons = [], []
         for I in cur:
             g, _ = hm.operating_gamma(I, n, R_hot, vlim)
             if g is None:
                 col.append(None)
+                reasons.append("voltage")
                 continue
             mp = S3.motor_point(rec, snap, hm, rows_grid, {"rpm": n, "I_A": I, "gamma_deg": g})
             if mp["P_em_W"] is None:
                 col.append(None)
+                reasons.append("loss_data")
                 continue
             Tc = mp["T_op_Nm"] * kT
             Psh = Tc * 2 * math.pi * n / 60.0 - mp["P_mech_W"]
             col.append((Tc, 100.0 * Psh / (Psh + mp["P_em_W"] + mp["P_mech_W"])))
+            reasons.append(None)
         eta.append(col)
+        eta_reasons.append(reasons)
     rec["efficiency_map"] = {"rpm": speeds, "I_rms": cur, "cells": eta,
+                             "reasons": eta_reasons,
                              "method": "loss trajectory (m %g) interpolation + analytic mech, "
                                        "torque map × k_state × k_T; characterised region only "
                                        "(grid speeds × 0.5·I0…I_peak); sine drive" % lg["m"],
@@ -918,6 +937,7 @@ def build_full(work: Path, repo: Path, M: str, machine_meta: Mapping[str, Any],
     for n in lg["speeds"]:
         g, _ = hm.operating_gamma(I0, n, R_hot, vlim)
         if g is None:
+            split.append({"rpm": n, "reason": "voltage"})
             continue
         il = LS.interp_loss(n, I0, rows_grid, R_hot)
         mech = LS.mech_losses(rpm=n, bearings=snap["bearings"], geometry=snap["geometry"],
@@ -953,6 +973,7 @@ def build_full(work: Path, repo: Path, M: str, machine_meta: Mapping[str, Any],
         if d_.get("item"):
             st_items.append(d_)
     rec["status_items"] = st_items
+    rec["angle_rule"] = "best"
     rec["schema"] = "passport-v1-full-1"
     return rec
 
@@ -1108,7 +1129,7 @@ def machine_html(rec: Mapping[str, Any], M: str, title: str = "Ø40") -> str:
                if "fixed" in str(m.get("method") or "")), None)
     if fg is not None:
         o.append('<p class="note">Operating angle: fixed γ_ref = %s° at every loaded row below '
-                 'the voltage limit (owner-directed method), field weakening above it.</p>'
+                 'the voltage limit for that fixed angle.</p>'
                  % Hh.fmt(fg, 4))
     o.append(f'<p class="sub">Stack {float(rec["stage2_3d"]["L_mm"]):g} mm · bus {bat["v_min"]:g}/'
              f'{bat["v_nom"]:g}/{bat["v_max"]:g} V ({bat.get("cells")}S) · hot magnets '
@@ -1141,13 +1162,25 @@ def machine_html(rec: Mapping[str, Any], M: str, title: str = "Ø40") -> str:
     o.append("</div>")
     # tiles
     o.append('<div class="grid">')
-    o.append(Hh.tile("Rated torque (card)", f"{Hh.fmt(_v(rp.get('T_card_Nm')))} N·m",
+    def operating_value(value, unit, reason=None):
+        if value is None:
+            return (('<span title="The voltage is not enough at this speed with '
+                     'the best current angle.">—</span>') if reason == "voltage" else "—")
+        return f"{Hh.fmt(value)} {unit}"
+
+    o.append(Hh.tile("Rated torque (card)", operating_value(_v(rp.get('T_card_Nm')), "N·m",
+                                                             rp.get("gamma_mode")),
                      f"{rp['rpm']:.0f} rpm, {rp['I_rms']:.2f} A · operating × k_T"))
-    o.append(Hh.tile("Rated shaft power", f"{Hh.fmt(_v(rp['P_shaft_W']))} W",
+    o.append(Hh.tile("Rated shaft power", operating_value(_v(rp['P_shaft_W']), "W",
+                                                        rp.get("gamma_mode")),
                      "2-D operating torque · sine"))
-    o.append(Hh.tile("η shaft (rated, sine)", f"{Hh.fmt(100 * (_v(rp['eta_shaft']) or 0))} %",
-                     "one efficiency, at the shaft"))
-    o.append(Hh.tile("Peak torque (card)", f"{Hh.fmt(_v(pk.get('T_card_Nm')))} N·m",
+    rated_eta = _v(rp['eta_shaft'])
+    eta_text = operating_value(100 * rated_eta if rated_eta is not None else None,
+                               "%", rp.get("gamma_mode"))
+    o.append(Hh.tile("η shaft (rated, sine)", eta_text,
+                     "one efficiency, at the shaft" if rated_eta is not None else ""))
+    o.append(Hh.tile("Peak torque (card)", operating_value(_v(pk.get('T_card_Nm')), "N·m",
+                                                            pk.get("gamma_mode")),
                      f"{pk['rpm']:.0f} rpm, {pk['I_rms']:.2f} A"))
     o.append(Hh.tile("k_ψ / k_T / k_L (3-D)",
                      f"{Hh.fmt(_v(s2['k_psi']))} / {Hh.fmt(_v(s2['k_T']))} / {Hh.fmt(_v(s2['k_L']))}",
@@ -1233,7 +1266,12 @@ def machine_html(rec: Mapping[str, Any], M: str, title: str = "Ø40") -> str:
         ser.append({"name": f"I0, {e['v_dc']:g} V", "x": [p["rpm"] for p in e["rated_current"]],
                     "y": [p["T_card"] for p in e["rated_current"]], "color": Hh.PALETTE[i],
                     "dash": True})
-    o.append(Hh.figure(Hh.line_chart(ser, xlab="speed, rpm", ylab="torque, N·m", ymin=0),
+    has_voltage_gap = any(p.get("reason") == "voltage" for e in env.values()
+                          for key in ("peak", "rated_current") for p in e[key])
+    curve_title = ("The voltage is not enough at this speed with the best current angle."
+                   if has_voltage_gap else "")
+    o.append(Hh.figure(Hh.line_chart(ser, xlab="speed, rpm", ylab="torque, N·m",
+                                     ymin=0, title=curve_title),
                        "Torque–speed envelope at v_min / v_nom / v_max: peak current (solid), "
                        "rated current (dashed); map × k_state × k_T, V limit with k_ψ, m = %g." %
                        rec["loss_grid"]["plan"]["m"]))

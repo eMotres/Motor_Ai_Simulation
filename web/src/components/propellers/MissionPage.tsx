@@ -3,7 +3,7 @@
  *  with the Kv chosen per propeller, stage 2 refines the best own propeller with the Designer's optimiser against the mission objective.
  *  A run is a job of the server's queue; the page polls its state.  Everything is an estimate and the page says so. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { Panel } from './DesignerParts';
@@ -275,6 +275,7 @@ export default function MissionPage() {
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }} data-testid="mission-motor-used">
                 <Chip size="small" color={run.motor.kind === 'estimate' || run.motor.kind === 'duties' ? 'warning' : 'success'} variant="outlined" label={`${run.motor.name} · ${t(`propMissionKind_${run.motor.kind}`)}`} />
                 <Chip size="small" variant="outlined" label={t(statusKey(run.status))} />
+                {run.superseded?.reason === 'before_best_angle' && <Tooltip title={t('beforeBestAngle')}><Chip size="small" color="warning" label={t('beforeBestAngleMark')} /></Tooltip>}
                 {res.stopped && <Chip size="small" color="warning" label={`${t('propMissionStopped')}${res.complete ? '' : `: ${t(`propMissionStage_${res.stopped_stage ?? 'stage1'}`, { defaultValue: res.stopped_stage ?? '' })}`}`} />}
               </Box>
               <KvGrid items={[['id', run.run_id], [t('propMissionMass'), `${res.mission.mass_kg.toFixed(2)} kg`], [t('propMissionEnergy'), `${res.mission.pack.E_usable_Wh.toFixed(0)} Wh`],
@@ -317,7 +318,7 @@ export default function MissionPage() {
                     <TableCell sx={CELL_S}>{r.objective ? t(`propMissionObj_${r.objective}`) : '-'}</TableCell>
                     <TableCell sx={CELL_S}>{r.best ? `${r.best.name}${r.best.value != null ? ` ${r.best.value.toFixed(1)}` : ''}` : '-'}</TableCell>
                     <TableCell sx={CELL_S}>{r.refined?.gain_pct != null ? `${r.refined.gain_pct >= 0 ? '+' : ''}${r.refined.gain_pct.toFixed(1)} %` : '-'}</TableCell>
-                    <TableCell sx={CELL_S}>{t(statusKey(r.status))}</TableCell>
+                    <TableCell sx={CELL_S}>{t(statusKey(r.status))}{r.superseded?.reason === 'before_best_angle' && <Tooltip title={t('beforeBestAngle')}><Chip size="small" color="warning" label={t('beforeBestAngleMark')} sx={{ ml: 0.5 }} /></Tooltip>}</TableCell>
                     <TableCell sx={CELL_S}>
                       <Button size="small" onClick={() => follow(r.run_id)}>{t('propRunsOpen')}</Button>
                       {!ACTIVE.includes(r.status) && <Button size="small" color="error" onClick={() => onDelete(r.run_id)} data-testid="mission-delete">{t('propMissionDelete')}</Button>}

@@ -8,9 +8,9 @@ import type { FlightSeries } from './types';
 
 const COLORS = ['#38bdf8', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#fb7185', '#facc15', '#2dd4bf'];
 
-type Row = Record<string, number>;
-function perRotor(t: number[], v: number[][], key: string): Row[] {
-  return t.map((x, i) => Object.fromEntries([['t', x], ...v[i].map((y, k) => [`${key}${k + 1}`, y] as [string, number])]));
+type Row = Record<string, number | null>;
+function perRotor(t: number[], v: (number | null)[][], key: string): Row[] {
+  return t.map((x, i) => Object.fromEntries([['t', x], ...v[i].map((y, k) => [`${key}${k + 1}`, y] as [string, number | null])]));
 }
 
 const Chart: React.FC<{ title: string; data: Row[]; keys: string[]; unit: string; spans: [number, number][]; zero?: boolean }> = ({ title, data, keys, unit, spans, zero }) => (
@@ -27,7 +27,7 @@ const Chart: React.FC<{ title: string; data: Row[]; keys: string[]; unit: string
           <RcTooltip formatter={(v: unknown) => (typeof v === 'number' ? v.toPrecision(4) : String(v))} labelFormatter={(v: unknown) => `${Number(v).toFixed(3)} s`}
             contentStyle={{ background: 'var(--panel)', border: '1px solid var(--line-soft)', fontSize: 11.5 }} />
           {keys.length > 1 && <Legend wrapperStyle={{ fontSize: 10.5 }} />}
-          {keys.map((k, i) => <Line key={k} type="monotone" dataKey={k} stroke={COLORS[i % COLORS.length]} dot={false} strokeWidth={1.5} isAnimationActive={false} />)}
+          {keys.map((k, i) => <Line key={k} type="monotone" dataKey={k} connectNulls={false} stroke={COLORS[i % COLORS.length]} dot={false} strokeWidth={1.5} isAnimationActive={false} />)}
         </LineChart>
       </ResponsiveContainer>
     </div>

@@ -12,8 +12,11 @@ const solvedAt = (p: RunSuperseded): string => [
 ].filter(Boolean).join(', ');
 
 /** The words the run chip's tooltip uses for a stale run. */
-export const staleRunWords = (r: { superseded?: RunSuperseded | null }): string =>
-  r.superseded?.reason === 'newer_coupled'
+export const staleRunWords = (r: { superseded?: RunSuperseded | null },
+  beforeBestAngle = 'Solved with field weakening, which is not used any more; solve it again.'): string =>
+  r.superseded?.reason === 'before_best_angle'
+    ? beforeBestAngle
+    : r.superseded?.reason === 'newer_coupled'
     ? `a newer coupled result exists${r.superseded.coupled_at ? ` (${r.superseded.coupled_at})` : ''}; save the run again`
     : r.superseded?.reason === 'other_point'
       ? `solved at another operating point (${solvedAt(r.superseded)}); run this one and save it`

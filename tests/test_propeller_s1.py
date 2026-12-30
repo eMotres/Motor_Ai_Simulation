@@ -240,11 +240,8 @@ def test_model_validation_refuses_bad_input():
         s1.load_model("../etc", "L1")
 
 
-def test_field_weakening_floor_needs_current_even_for_a_light_load(tmp_path):
-    """Above the no-load voltage limit the low-current cells are infeasible and the
-    model states the floor: below it nothing runs, a load lighter than the floor's
-    torque runs AT the floor (flagged), torque goes to 0 at the floor, losses
-    follow the first feasible interval's line."""
+def test_positive_floor_refuses_every_load(tmp_path):
+    """A positive stored floor says the speed cannot be reached at any load."""
     rpm = RPM + [16000.0]
     T = [[KT * i for i in CUR] for _ in RPM] + [[None, None, KT * 20 * 0.5, KT * 40 * 0.7, KT * 60 * 0.8]]
     fe = [[0.8 * (n / 1000.0) ** 1.5 * (1 + i / 60.0) for i in CUR] for n in RPM]
@@ -256,15 +253,10 @@ def test_field_weakening_floor_needs_current_even_for_a_light_load(tmp_path):
     assert s1.floor_current(m, 16000.0) == 12.0
     assert s1.floor_current(m, 14000.0) == 12.0                  # the larger of the two rows
     assert s1.em_torque(m, 16000.0, 10.0, 20.0) is None
-    assert s1.em_torque(m, 16000.0, 12.0, 20.0) == pytest.approx(0.0, abs=1e-12)
-    assert s1.em_torque(m, 16000.0, 16.0, 20.0) == pytest.approx(KT * 10 * 4 / 8)
-    loss, _ = s1.grid_at(m["grid"]["rpm"], CUR, fe, 16000.0, 15.0, kind="loss", floors=m["grid"]["I_floor_A"])
-    assert loss == pytest.approx(30.0 + (40.0 - 30.0) * (15.0 - 20.0) / 20.0)
-    I, st = s1.current_for_torque(m, 16000.0, 0.01, 20.0)
-    assert st == "ok" and 12.0 < I < 12.5                      # a light load still needs the floor
-    assert s1.current_for_torque(m, 16000.0, 0.0, 20.0) == (12.0, "fw_floor")
-    I, st = s1.current_for_torque(m, 16000.0, KT * 30.0, 20.0)
-    assert st == "ok" and 40.0 < I < 60.0
+    assert s1.em_torque(m, 16000.0, 12.0, 20.0) is None
+    assert s1.em_torque(m, 16000.0, 16.0, 20.0) is None
+    for load in (0.0, 0.01, KT * 30.0):
+        assert s1.current_for_torque(m, 16000.0, load, 20.0) == (None, "voltage")
     # no floor declared: the old behaviour (the infeasible cells give no current)
     g = {k: v for k, v in m["grid"].items() if k != "I_floor_A"}
     m2 = s1.validate_model({**m, "grid": g})
@@ -627,6 +619,117 @@ def _sys_model(**over):
     return s1.validate_model(raw)
 
 
+def test_stored_weakened_cells_are_masked_on_a_copy():
+    base = _sys_model()
+    raw = copy.deepcopy(base)
+    raw["grid"]["gamma_deg"][-1][2] = 35.0
+    raw["grid"]["T_Nm"][-1][2] = 1e9
+    raw["grid"]["loss_W"]["fe_stator"][-1][2] = 1e9
+    raw["drives"]["pwm_a"]["pwm_extra_W"][-1][2] = 1e9
+    checked = s1.validate_model(raw)
+    assert raw["grid"]["T_Nm"][-1][2] == 1e9
+    assert checked["grid"]["T_Nm"][-1][2] is None
+    assert checked["grid"]["loss_W"]["fe_stator"][-1][2] is None
+    assert checked["drives"]["pwm_a"]["pwm_extra_W"][-1][2] is None
+    assert s1.em_torque(checked, 12000.0, 20.0, 20.0) != 1e9
+
+
+def test_missing_angle_provenance_keeps_numbers_but_flags_them():
+    m = _model()
+    assert m["angle_unverified"] is True
+    assert s1.em_torque(m, 4000.0, 20.0, 20.0) == pytest.approx(KT * 20.0)
+    assert s1.speed_cap(m) == 12000.0
+
+
+def test_a_motor_inside_its_voltage_keeps_its_range_and_its_word(tmp_path):
+    """High bus, every stored cell at the best angle: the range ends where the stored model ends, and the reason there is the
+    model's speed limit, not the voltage."""
+    m = _sys_model()
+    m["limits"]["rpm_max"] = 50000.0
+    assert s1.speed_cap(m) == RPM[-1] and s1._voltage_ends_range(m) is False
+    lims = s1.continuous_limits(m)
+    row = s1.solve_point(m, _prop(tmp_path), RPM[-1] + 100.0, ambient_c=25.0, rho=1.18, lims=lims)
+    assert row["ok"] is False and row["binding"] == "speed"
+
+
+def test_a_current_above_the_flux_map_keeps_its_stored_cells():
+    """The flux map may end below the torque grid: that is an unknown voltage, not a voltage limit."""
+    raw = copy.deepcopy(_sys_model())
+    p = raw["psi_map"]
+    keep = [k for k, i in enumerate(p["I_A"]) if i < CUR[-1]]
+    for key in ("I_A", "psi_d_Wb", "psi_q_Wb", "T_Nm"):
+        p[key] = [p[key][k] for k in keep]
+    m = s1.validate_model(raw)
+    assert p["I_A"][-1] < CUR[-1] and s1.phase_voltage(m, RPM[0], CUR[-1], 0.0, 20.0, 0.01) is None
+    assert s1.em_torque(m, RPM[1], CUR[-1], 20.0) == pytest.approx(m["torque_factor"] * m["grid"]["T_Nm"][1][-1], rel=1e-12)
+    assert s1.voltage_current(m, RPM[1]) == s1.current_cap(m)
+    m["grid"]["T_Nm"][1][-1] = None                       # nothing solved there: the current ends with the flux map
+    assert s1.voltage_current(m, RPM[1]) == p["I_A"][-1]
+
+
+def test_a_low_bus_ends_the_range_by_voltage():
+    raw = copy.deepcopy(_sys_model())
+    w = 2 * math.pi * 6000.0 / 60.0 * PP_PAIRS
+    raw["voltage"] = {"m": 0.9, "v_dc_grid": w * PSI_PM * math.sqrt(3) / 0.9}      # the no-load voltage reaches the limit at 6000 rpm
+    m = s1.validate_model(raw)
+    assert s1.speed_cap(m) == pytest.approx(6000.0, rel=1e-6) and s1._voltage_ends_range(m) is True
+    assert "best current angle" in s1.continuous_limits(m)["rpm_max_basis"]
+    lo, hi = s1.voltage_current(m, 5000.0), s1.voltage_current(m, 5900.0)
+    assert 0.0 < hi < lo and s1.em_torque(m, 5900.0, hi * 0.999, 20.0) is not None
+    assert s1.em_torque(m, 5900.0, hi * 1.01, 20.0) is None
+    assert s1.current_for_torque(m, 5900.0, KT * hi * 1.05, 20.0) == (None, "voltage")
+
+
+def test_no_best_angle_speed_is_an_empty_voltage_refusal(monkeypatch, tmp_path):
+    m = _sys_model()
+    monkeypatch.setattr(s1, "_required_voltage", lambda *args: float("inf"))
+    assert s1.speed_cap(m) is None
+    assert s1.current_for_torque(m, 1000.0, 0.0, 20.0) == (None, "voltage")
+    result = s1.s1_rating(m, _prop(tmp_path))
+    assert result["rows"] == [] and result["limit"] is None
+    assert result["first_failure"] == "voltage" and result["limits"]["rpm_max"] is None
+
+
+def test_missing_voltage_metadata_does_not_invent_a_speed_limit():
+    m = _sys_model()
+    m["voltage"] = {}
+    m["limits"]["rpm_max"] = 50000.0
+    assert s1.speed_cap(m) == RPM[-1]
+
+
+def test_best_angle_rows_that_fit_keep_the_stored_values():
+    m = _sys_model()
+    rpm, current = RPM[0], CUR[2]
+    expected_torque, _ = s1.grid_at(RPM, CUR, m["grid"]["T_Nm"], rpm, current, kind="torque")
+    assert s1.em_torque(m, rpm, current, m["magnet_ref_temp_C"]) == pytest.approx(
+        m["torque_factor"] * expected_torque, rel=1e-12)
+    observed = s1.losses(m, rpm, current, m["R_temp_C"])
+    for group, table in m["grid"]["loss_W"].items():
+        expected, _ = s1.grid_at(RPM, CUR, table, rpm, current, kind="loss")
+        assert observed[group] == pytest.approx(expected, rel=1e-12)
+
+
+def test_loss_extension_is_flagged_and_stops_after_one_speed_step():
+    raw = copy.deepcopy(_sys_model())
+    raw["limits"]["rpm_max"] = 20000.0
+    raw["grid"]["gamma_deg"][-1] = [35.0] * len(CUR)
+    m = s1.validate_model(raw)
+    extended = s1.losses(m, 11000.0, 20.0, 20.0)
+    assert extended["loss_extrapolated"] is True
+    assert extended["unavailable"] == []
+    beyond = s1.losses(m, 12001.0, 20.0, 20.0)
+    assert "fe_stator" in beyond["unavailable"]
+    one = copy.deepcopy(raw)
+    for row in one["grid"]["gamma_deg"][1:]:
+        row[:] = [35.0] * len(CUR)
+    only_one_row = s1.validate_model(one)
+    assert "fe_stator" in s1.losses(only_one_row, 2000.0, 20.0, 20.0)["unavailable"]
+    assert s1.current_for_torque(only_one_row, 2000.0, 0.1, 20.0) == (None, "loss_data")
+    assert s1.current_for_torque(only_one_row, 2000.0, 0.0, 20.0) == (None, "loss_data")
+    beyond = s1.load_point(m, 12001.0, 0.1, 20.0, 20.0)              # above the stored end of the model: no point, and not called a voltage limit
+    assert (beyond["state"], beyond["status"]) == ("no_current", "speed")
+
+
 def test_controller_limit_binds_and_drive_variant_is_selected(tmp_path):
     prop = _prop(tmp_path)
     m = _sys_model()
@@ -845,11 +948,8 @@ def test_voltage_is_rechecked_at_minimum_pack_voltage_and_hot_flux():
     drv = s1.resolve_drive(m)
     vd = lambda vl: vl * math.sqrt(3) / 0.9                               # noqa: E731
     assert s1.voltage_check(m, drv, 6000.0, 20.0, 20.0, 20.0, vd(v * 1.01))["status"] == "ok"
-    deep = s1.voltage_check(m, drv, 6000.0, 20.0, 20.0, 20.0, vd(v * 0.99))
-    assert deep["status"] == "deeper_fw" and deep["I_A"] > 20.0 and deep["gamma_deg"] > 0.0
-    st = s1.dq_state(m, deep["I_A"], deep["gamma_deg"], 20.0)
-    assert st["T"] >= s1.dq_state(m, 20.0, 0.0, 20.0)["T"] - 1e-6
-    assert s1.phase_voltage(m, 6000.0, deep["I_A"], deep["gamma_deg"], 20.0, r) <= deep["V_limit_V"] + 1e-9
+    low = s1.voltage_check(m, drv, 6000.0, 20.0, 20.0, 20.0, vd(v * 0.99))
+    assert low["status"] == "infeasible" and low["I_A"] is None
     # the same pack voltage holds with hot magnets
     assert s1.voltage_check(m, drv, 6000.0, 20.0, 120.0, 20.0, vd(v * 0.99))["status"] == "ok"
     assert s1.voltage_check(m, drv, 6000.0, 20.0, 20.0, 20.0, vd(5.0))["status"] == "infeasible"
@@ -862,34 +962,26 @@ def test_voltage_binds_the_s1_point_at_a_low_pack(tmp_path):
     low = 0.6 * w * PSI_PM * math.sqrt(3) / 0.9           # the no-load voltage reaches it below 4000 rpm
     r = _run(m, prop, winding_limit_c=400.0, magnet_limit_c=400.0, pack_v_min=low, pack_v_max=low * 1.05)
     rows = [x for x in r["rows"] if x["voltage"]]
-    assert any(x["voltage"]["status"] == "deeper_fw" for x in rows)
+    assert any(x["voltage"]["status"] == "infeasible" for x in rows)
     high = _run(m, prop, winding_limit_c=400.0, magnet_limit_c=400.0)
     assert r["limit"]["rpm"] < high["limit"]["rpm"]              # the low pack costs speed
-    deep = [x for x in rows if x["ok"] and x["voltage"]["status"] == "deeper_fw"]
-    assert deep
-    for x in deep:
-        assert x["current_A"] > x["current_grid_A"]
-        assert x["losses_W"]["cu_dc"] == pytest.approx(3 * x["current_A"] ** 2 * s1.resistance(m, x["T_winding_C"]),
-                                                       rel=1e-4)        # at the iterate, within the 0.01 K tolerance
+    assert all(x["current_A"] == x["current_grid_A"] for x in rows if x["ok"])
 
 
-def test_continuous_torque_heats_the_motor_with_the_field_weakening_current():
-    """Independent review 2026-12-24: the current limit saw the deeper field weakening at the pack's minimum voltage, the winding
-    temperature did not (it was the grid current's), and the search ended at 3 N*m whatever the motor."""
+def test_continuous_torque_refuses_an_unreachable_low_pack_speed():
+    """An unreachable low-pack speed has no continuous operating torque."""
     lim = {"I_max_A": 60.0, "rpm_max": 12000.0, "magnet_C": 400.0}
     w = 2 * math.pi * 4000.0 / 60.0 * PP_PAIRS
-    low = 0.8 * w * PSI_PM * math.sqrt(3) / 0.9                 # the no-load voltage alone needs field weakening at 4000 rpm
+    low = 0.8 * w * PSI_PM * math.sqrt(3) / 0.9                 # the no-load voltage exceeds this pack at 4000 rpm
     m = _sys_model(limits=lim, battery={"v_min": low, "v_nom": 1.02 * low, "v_max": 1.05 * low})
     env = s1.continuous_torque(m, 4000.0, 15.0)
-    assert env["at"]["voltage"] == "deeper_fw" and env["at"]["T_winding_C"] == pytest.approx(s1._rated_winding_c(), abs=1.0)
-    p = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0, None, low)
-    assert p["current_A"] > 1.1 * p["I_grid_A"] and p["current_A"] == pytest.approx(env["at"]["current_A"], rel=1e-6)
-    assert p["losses_W"]["cu_dc"] == pytest.approx(3 * p["current_A"] ** 2 * s1.resistance(m, p["T_winding_C"]), rel=1e-4)
-    # the same motor on a pack that needs no field weakening holds clearly more; without a re-check the point is the grid's
+    assert env["torque_Nm"] == 0.0 and env["at"] is None
+    assert env["stops"]["voltage"] == "infeasible"
+    # The same motor on a higher pack reaches this speed.
     free = s1.continuous_torque(_sys_model(limits=lim), 4000.0, 15.0)
     assert free["at"]["voltage"] == "ok" and free["torque_Nm"] > 1.1 * env["torque_Nm"]
     bare = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0)
-    assert bare["current_A"] == bare["I_grid_A"] <= p["I_grid_A"] and bare["T_winding_C"] < p["T_winding_C"] - 20.0
+    assert bare["current_A"] == bare["I_grid_A"]
     # a stronger motor (ten times the torque per ampere) is searched to its own limit
     g = _model()["grid"]
     big = _model(limits=lim, grid={**g, "T_Nm": [[10.0 * x for x in r] for r in g["T_Nm"]]})

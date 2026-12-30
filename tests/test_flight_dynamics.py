@@ -210,6 +210,47 @@ def test_the_run_reports_extrapolated_map_steps():
     assert out["motor"]["regeneration_modelled"] is False
 
 
+def test_s1_electrical_refuses_speed_above_the_cap_without_a_held_value():
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    motor = S1Motor(_raw(), v_ref=22.0)
+    last = motor.electrical(motor.rpm_max * math.pi / 30.0, 0.01, 22.0)
+    missing = motor.electrical(1.01 * motor.rpm_max * math.pi / 30.0, 0.01, 22.0)
+    assert last["P_elec_W"] is not None
+    assert missing == {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
+                       "extrapolated": True, "reason": "voltage"}
+    assert motor.max_torque(1.01 * motor.rpm_max * math.pi / 30.0, 22.0) is None
+    assert motor.summary()["angle_unverified"] is True
+
+
+def test_a_demand_above_the_reachable_speed_is_held_at_it_and_counted():
+    """A bus voltage too low for the hover: the flight runs to its end, no rotor passes the reachable speed, and the run says so."""
+    ref = sim.simulate(_s1_vehicle(v_ref=22.0), _mission(duration_s=0.3))
+    assert ref["summary"]["speed_unreached_steps"] == 0
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    top = S1Motor(_raw(), v_ref=22.0)
+    hover = max(max(r) for r in ref["series"]["rpm"])
+    v_ref = ref["series"]["V_bus"][0] * top._rpm[-1] / hover * 1.1                       # the hover speed now lies about 10 % above the reachable one
+    out = sim.simulate(_s1_vehicle(v_ref=v_ref), _mission(duration_s=0.3))
+    assert out["summary"]["speed_unreached_steps"] > 0
+    assert any("in %d step(s)" % out["summary"]["speed_unreached_steps"] in w for w in out["warnings"])
+    assert out["series"]["rpm"][-1][0] < hover
+    assert None not in out["series"]["P_elec_W"][-1]
+
+
+def test_s1_speed_curve_ends_at_an_unusable_interior_row(monkeypatch):
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    original = S1Motor._max_torque_rpm
+    monkeypatch.setattr(S1Motor, "_max_torque_rpm",
+                        lambda self, rpm: None if rpm >= self.rpm_max / 2 else original(self, rpm))
+    motor = S1Motor(_raw(), v_ref=22.0)
+    assert motor._rpm[-1] < motor.rpm_max / 2
+    missing = motor.electrical(motor.rpm_max * math.pi / 30.0 * 0.75, 0.01, 22.0)
+    assert missing["P_elec_W"] is None and missing["reason"] == "loss_data"
+
+
 def test_a_mission_motor_is_resolved_like_the_mission_tab_and_an_estimate_is_labelled(monkeypatch):
     from motor_ai_sim import propeller_mission_api as pma
     from motor_ai_sim.routes import flight as rf

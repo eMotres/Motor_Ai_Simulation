@@ -134,7 +134,8 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
     row("rated mech loss", "W", lambda r: f(_v(r["card"]["rated_point"], "P_mech_W")),
         "bearings + windage, analytic")
     row("rated η at the shaft", "%",
-        lambda r: f(100 * _v(r["card"]["rated_point"], "eta_shaft")), "one efficiency")
+        lambda r: f((lambda e: 100 * e if e is not None else None)(
+            _v(r["card"]["rated_point"], "eta_shaft"))), "one efficiency")
     row("peak current", "A rms", lambda r: f(r["card"]["peak_point"]["I_rms"]),
         "owner duty (L12) / assumption (L20)")
     row("peak speed", "rpm", lambda r: f(r["card"]["peak_point"]["rpm"]), "")
@@ -148,7 +149,8 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
                                         f(_v(r["card"]["peak_point"], "k_state"), 5)),
         "map × loss-trajectory state factor")
     row("peak η at the shaft", "%",
-        lambda r: f(100 * _v(r["card"]["peak_point"], "eta_shaft")),
+        lambda r: f((lambda e: 100 * e if e is not None else None)(
+            _v(r["card"]["peak_point"], "eta_shaft"))),
         "operating T + interpolated losses")
     for k, lab, u in (("psi_PM_Wb", "ψ_PM", "mWb"), ("Kv_rpm_per_V_line", "Kv (line pk)", "rpm/V")):
         row(lab + " cold / hot", u,
@@ -210,7 +212,7 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
                              for w in ("min", "nom", "max")), "MTPA voltage = limit")
     row("max speed @ I_peak, v_min / v_nom / v_max", "rpm",
         lambda r: " / ".join(f(r["card"]["speed_limits_hot"][w]["max_speed_Ipk_rpm"], 5)
-                             for w in ("min", "nom", "max")), "FW to γ 80° (grid limit)")
+                             for w in ("min", "nom", "max")), "best current angle")
     row("cold bus-crossing speed @ v_max", "rpm",
         lambda r: f(_v(r["card"]["constants_cold"], "bus_crossing_speed_vmax_rpm"), 5),
         "Kv_cold·v_max — not a mechanical runaway")
@@ -235,7 +237,7 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
         a(table(["I/I0", "I A", "γ_MTPA °", "T N·m", "vertex vs parabola"], rows))
         a("")
     # ── envelope ──────────────────────────────────────────────────────────
-    a("## Operating envelope at the bus (hot map, I ≤ I_peak, FW to 80°, m = 0.95)")
+    a("## Operating envelope at the bus (hot map, I ≤ I_peak, best current angle, m = 0.95)")
     a("")
     for M in Ms:
         env = recs[M]["envelope"]
@@ -245,7 +247,7 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
             for w in ("min", "nom", "max"):
                 q = env[w]["torque_speed"][i]
                 cells.append("—" if q.get("T") is None else "%s (%s)" % (
-                    f(q["T"]), "MTPA" if q.get("mode") == "mtpa" else "FW %s°" % f(q["gamma"], 3)))
+                    f(q["T"]), "best angle %s°" % f(q["gamma"], 3)))
             rows.append(cells)
         a("**%s** — max virgin-map torque [N·m] vs speed (× k_state ≈ 0.98 for operating)" % M)
         a("")
@@ -274,6 +276,7 @@ def render(recs: Mapping[str, Mapping[str, Any]], *, budget: Mapping[str, Any]) 
         lp = recs[M]["loss_grid"]["plan"]
         a("**%s** — n_max %s rpm (%s); I_peak %s A (%s)" % (
             M, f(lp["n_max_rpm"], 5),
+            "voltage" if lp["n_elec_limit_rpm"] is None else
             "electrical, v_nom" if lp["n_elec_limit_rpm"] <= lp["n_mech_limit_rpm"]
             else "bearing", f(lp["I_peak_rms"]), lp["I_peak_source"]))
         a("")

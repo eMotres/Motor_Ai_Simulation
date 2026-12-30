@@ -15,10 +15,12 @@ export interface MotorInfo { kind: 's1' | 'estimate' | 'duties'; name: string; d
 export interface MissionRun {
   run_id: string; status: 'queued' | 'running' | 'done' | 'stopped' | 'failed' | 'interrupted'; position?: number; created_utc: string; motor: MotorInfo; inputs: Record<string, unknown>;
   version: string; done?: number; total?: number; line?: string; error?: string; elapsed_s?: number; result?: MissionResult;
+  superseded?: { reason: 'before_best_angle' };
 }
 export interface RunSummary {
   run_id: string; created_utc: string; status: string; objective: Objective | null; motor: Partial<MotorInfo>; done?: number | null; total?: number | null;
   best: { name: string; value: number | null; turns: number | null } | null; refined: { value: number | null; gain_pct: number | null } | null; error?: string | null;
+  superseded?: { reason: 'before_best_angle' };
 }
 
 export class MissionApiError extends Error {

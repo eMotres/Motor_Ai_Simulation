@@ -15,6 +15,14 @@ test('the page and the charts exist and the page never fabricates data', () => {
   assert.match(page, /flightApi\.run\(built\.vehicle, built\.mission/);
   assert.ok(!/variant="caption"|helperText=/.test(page), 'no caption lines');
   assert.match(src('FlightCharts.tsx'), /ReferenceArea/);
+  assert.match(src('FlightCharts.tsx'), /connectNulls=\{false\}/, 'unreached speed leaves a gap in the current curve');
+  assert.match(page, /speed_unreached_steps/, 'unreached speed is counted and marked');
+  assert.match(page, /angle_unverified \|\| !run\.motor\.voltage_limit_modelled \? 'speedMapUnreachedTip' : 'speedUnreachedTip'/,
+    'an unverified map end is not described as a checked voltage limit');
+  assert.match(page, /!w\.startsWith\('the requested motor speed was beyond the available motor map speed in '\)/,
+    'the raw map-boundary warning is replaced by the localized tooltip');
+  assert.match(page, /!w\.startsWith\('it is not known whether these motor points use the best current angle'\)/,
+    'the raw English unverified-angle warning is replaced by the localized tooltip');
 });
 
 test('locales: EN and zh-CN have the same keys; zh-CN has no Latin words', () => {

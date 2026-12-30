@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 #: 2 (2026-12-24): the motor's own slipstream factor for the cooling air in every flight state, the tip Mach number with the flight speed,
 #: the continuous limits of the S1 rating (winding 180 degC), battery resistance presets in ohm * Ah.  Runs keep the version they were
 #: computed with; the page marks a run of another version.
-MODEL_VERSION = "propeller-mission-2"
+MODEL_VERSION = "propeller-mission-3"
 G0 = 9.80665
 KAPPA = 1.15                    # induced-power factor of the momentum / energy method (the study's value)
 #: Forward flight: the same propeller at another shaft power turns at rpm ~ P^(1/3) (constant C_T / C_P, P ~ n^3; an estimate).
@@ -502,8 +502,8 @@ class MotorCtx:
         self.pwm = self.drive if self.drive.get("kind") == "pwm" else {}
 
     def simple_voltage_ok(self, rpm: float, i_rms: float, v_dc: float, r_ohm: Optional[float] = None) -> bool:
-        """Estimate models only: line-line peak voltage needed = rpm / Kv + sqrt(3) sqrt(2) R I (inductance and field weakening
-        ignored) against the modulation limit ``MODULATION`` x the pack voltage.  ``r_ohm`` = the HOT phase resistance at the
+        """Estimate models only: line-line peak voltage needed = rpm / Kv + sqrt(3) sqrt(2) R I (inductance
+        omitted) against the modulation limit ``MODULATION`` x the pack voltage.  ``r_ohm`` = the HOT phase resistance at the
         point's winding temperature (default: the model's reference value)."""
         if not self.kv:
             return True
@@ -556,6 +556,7 @@ class MotorCtx:
         return {"ok": True, "state": "converged", "rpm": rpm, "torque_Nm": q_Nm, "current_A": i, "T_winding_C": float(p["T_winding_C"]),
                 "T_magnet_C": float(p["T_magnet_C"]), "shaft_W": shaft, "P_motor_in_W": p_in, "P_elec_W": p_elec,
                 "eta_motor": shaft / p_in if p_in > 0 else None, "controller_loss_W": ctl, "voltage_status": status, "verification": verification,
+                "angle_unverified": bool(self.m.get("angle_unverified")),
                 "continuous": not reasons, "reasons": reasons, "demag_known": dl is not None}
 
 
@@ -1081,7 +1082,8 @@ def _pt_summary(ms: Mapping[str, Any], D_m: float, fl: Mapping[str, Any], mp: Ma
             "shaft_W": mp.get("shaft_W"), "current_A": mp.get("current_A"), "pack_power_W": pack.get("P_draw_W"),
             "pack_current_A": pack.get("I_bus_A"), "pack_V": pack.get("V_V"), "motor_eta": mp.get("eta_motor"),
             "T_winding_C": mp.get("T_winding_C"), "T_magnet_C": mp.get("T_magnet_C"), "voltage_status": mp.get("voltage_status"),
-            "verification": mp.get("verification"), "tip_mach": tip_mach_at(D_m, fl["rpm"], fl["V"], ms["a_snd"], fl["tilt_deg"]), "mu": fl.get("mu")}
+            "verification": mp.get("verification"), "angle_unverified": mp.get("angle_unverified"),
+            "tip_mach": tip_mach_at(D_m, fl["rpm"], fl["V"], ms["a_snd"], fl["tilt_deg"]), "mu": fl.get("mu")}
 
 
 def flight_point(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str, Any], V: float, which: str = "mean",
@@ -1104,7 +1106,7 @@ def flight_point(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str
     reasons = list(mp["reasons"])
     if summ["tip_mach"] > ms["tip_mach"] + 1e-9:
         reasons.append("tip_mach")
-    if headroom > 0 and mp.get("voltage_status") == "deeper_fw":
+    if headroom > 0 and mp.get("voltage_status") == "infeasible":
         reasons.append("headroom")
     if ms.get("batt_cont_A") and st["I_bus_A"] is not None and st["I_bus_A"] > float(ms["batt_cont_A"]) + 1e-9:
         reasons.append("battery_current")
@@ -1241,7 +1243,7 @@ def peak_headroom(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[st
         return {**info, "held": False, "reason": sp["reason"]}
     mp = sp["mp"]
     info.update(verification=mp.get("verification"), status=mp.get("voltage_status"), current_A=mp["current_A"])
-    if mp.get("voltage_status") == "deeper_fw" or mp["current_A"] > ctx.lim["I_max_A"] + 1e-9:
+    if mp.get("voltage_status") == "infeasible" or mp["current_A"] > ctx.lim["I_max_A"] + 1e-9:
         return {**info, "held": False, "reason": "headroom"}
     if mp.get("verification") == "unverified" and not ms["allow_unverified"]:
         return {**info, "held": False, "reason": "voltage_unverified"}

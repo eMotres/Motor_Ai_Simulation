@@ -15,6 +15,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from motor_ai_sim.best_angle import operating_angle as _best_operating_angle
+from motor_ai_sim.best_angle import max_speed as _best_max_speed
+
 import numpy as np
 
 SQ2 = math.sqrt(2.0)
@@ -95,7 +98,7 @@ class PsiMap:
     mtpa: List[Tuple[float, float, float]] = field(default_factory=list)  # (I, gamma*, T*)
     #: Owner-directed fixed operating angle (Ø85, 2026-10-10): when set, the
     #: loaded operating angle is this one value at every current below the
-    #: voltage limit (field weakening above it), not the per-level MTPA vertex.
+    #: voltage limit; this setting preserves the owner's fixed-angle duty.
     fixed_gamma: Optional[float] = None
     _f: Dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -177,57 +180,32 @@ class PsiMap:
         w = omega_e(rpm, self.pole_pairs)
         return math.hypot(R_ph * o["i_d"] - w * o["psi_q"], R_ph * o["i_q"] + w * o["psi_d"])
 
-    def operating_gamma(self, I_rms: float, rpm: float, R_ph: float, v_lim: float,
-                        gamma_max: float = 80.0) -> Tuple[Optional[float], str]:
-        """The operating angle at (I, n) under the voltage limit (spec 3.5):
-        MTPA when its voltage fits, else the smallest gamma in (MTPA, gamma_max]
-        that fits (fixed-current FW).  (None, reason) beyond the grid."""
-        g0 = self.gamma_mtpa(I_rms)
-        if self.v_phase(I_rms, g0, rpm, R_ph) <= v_lim:
-            return g0, ("fixed" if self.fixed_gamma is not None else "mtpa")
-        if self.v_phase(I_rms, gamma_max, rpm, R_ph) > v_lim:
-            return None, "needs deeper field weakening than characterised (gamma > %g°)" % gamma_max
-        lo, hi = g0, gamma_max
-        for _ in range(60):
-            mid = 0.5 * (lo + hi)
-            if self.v_phase(I_rms, mid, rpm, R_ph) <= v_lim:
-                hi = mid
-            else:
-                lo = mid
-        return hi, "field weakening"
+    def operating_gamma(self, I_rms: float, rpm: float, R_ph: float, v_lim: float
+                        ) -> Tuple[Optional[float], str]:
+        return _best_operating_angle(
+            self.gamma_mtpa,
+            lambda I, g, n: self.v_phase(I, g, n, R_ph),
+            v_lim, I_rms, rpm)
 
     def max_torque_at(self, rpm: float, R_ph: float, v_lim: float, I_lim: float,
-                      gamma_max: float = 80.0) -> Dict[str, Any]:
-        """Max torque at a speed: scan the current up to I_lim on the
-        voltage-limited trajectory (monotone in I for these SPM machines; the
-        scan makes no such assumption)."""
+                      ) -> Dict[str, Any]:
+        """Max torque at a speed: scan feasible currents up to I_lim."""
         best = None
         for I in np.linspace(0.02 * I_lim, I_lim, 50):
-            g, how = self.operating_gamma(float(I), rpm, R_ph, v_lim, gamma_max)
+            g, how = self.operating_gamma(float(I), rpm, R_ph, v_lim)
             if g is None:
                 continue
             T = self.at_Ig(float(I), g)["T"]
             if best is None or T > best["T"]:
                 best = {"T": T, "I": float(I), "gamma": g, "mode": how}
-        return best or {"T": None, "reason": "no feasible point"}
+        return best or {"T": None, "reason": "voltage"}
 
-    def max_speed(self, R_ph: float, v_lim: float, I_rms: float, gamma_max: float = 80.0,
-                  n_hi: float = 2.0e5) -> float:
-        """Highest speed at which current I_rms still fits the voltage limit
-        inside the characterised FW range (positive torque there)."""
-        def ok(n):
-            g, _ = self.operating_gamma(I_rms, n, R_ph, v_lim, gamma_max)
-            return g is not None and self.at_Ig(I_rms, g)["T"] > 0
-        lo, hi = 0.0, n_hi
-        if ok(hi):
-            return hi
-        for _ in range(60):
-            mid = 0.5 * (lo + hi)
-            if ok(mid):
-                lo = mid
-            else:
-                hi = mid
-        return lo
+    def max_speed(self, R_ph: float, v_lim: float, I_rms: float,
+                  n_hi: float = 2.0e5) -> Optional[float]:
+        return _best_max_speed(
+            self.gamma_mtpa,
+            lambda I, g, n: self.v_phase(I, g, n, R_ph),
+            v_lim, I_rms, n_hi)
 
 
 def points_from_records(recs: Iterable[Mapping[str, Any]], set_name: str,

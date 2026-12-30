@@ -53,9 +53,9 @@ export async function prepareCadNavigation<T>(load: () => Promise<T>, visible: (
 export function designToShow(o: { mayDesign: boolean; whole: boolean; right: string; rightVersion: number; pinnedVersion: number | null; newest: number; basedOn: number;
   unsaved: boolean }): number | null {
   if (!o.mayDesign || o.unsaved) return null;
-  if (o.pinnedVersion !== null) return o.basedOn === o.pinnedVersion ? null : o.pinnedVersion;
-  const wanted = Math.max(o.newest, o.right === 'editing' ? o.rightVersion : 0);
-  return wanted > o.basedOn ? wanted : null;
+  // Only mounting a model or link may open implicitly.  History selection and
+  // returning to newest send their own explicit wishes from the page.
+  return o.basedOn === 0 ? o.pinnedVersion ?? o.newest : null;
 }
 
 /** Editing begins on the newest version alone (owner 2026-12-29: a turn taken on an older picture blocks everybody and nothing can be stored).
@@ -65,12 +65,28 @@ export function editBlock(o: { waiting: boolean; shown: number; newest: number }
   return o.shown > 0 && o.shown < o.newest ? 'older' : '';
 }
 
+/** An Edit press on an older or whole picture explicitly opens newest own bytes before taking the right. */
+export function editVersionToOpen(o: { shown: number; newest: number; whole: boolean; history: boolean }): number | null {
+  return o.whole || o.history || o.shown < o.newest ? o.newest : null;
+}
+
+/** A right-take response owns its version transition while the request is in flight. */
+export function nextEditVersion(intent: number, newest: number, taking: boolean): number | null {
+  return !taking && newest > intent ? newest : null;
+}
+
 /** The quick copy of a version will not come, or has been waited for long enough: the stored design itself is opened.  With an older version on the
  *  screen there is something to look at, an empty page waits a minute. */
 export const EMPTY_WAIT_S = 60;
 export const OLDER_WAIT_S = 300;
 export function openWithoutCopy(o: { code: string; shown: number | null; seconds: number }): boolean {
   return o.code === 'packed_failed' || o.seconds >= (o.shown === null ? EMPTY_WAIT_S : OLDER_WAIT_S);
+}
+
+
+/** Readiness includes a finished copy and the documented stored-source fallbacks. */
+export function copyOfferState(o: { ready: boolean; code: string; shown: number | null; seconds: number }): 'ready' | 'preparing' {
+  return o.ready || o.code === 'whole_failed' || openWithoutCopy(o) ? 'ready' : 'preparing';
 }
 
 /** Projects that open with their main assembly each time, not with the model looked at last. */
@@ -94,7 +110,14 @@ export function linkedCadModel(item: string | undefined, models: ReadonlyArray<{
 export function versionMark(o: { shown: number; newest: number; pinned: boolean; unsaved: boolean }): { behind: boolean; offerNewest: boolean } | null {
   if (o.shown <= 0) return null;
   const behind = o.shown < o.newest;
-  return { behind, offerNewest: o.pinned || (behind && o.unsaved) };
+  return { behind, offerNewest: o.pinned || behind };
+}
+
+/** State for the single latest-version control.  A copy in flight is visible
+ * immediately, but cannot replace the document until the person presses it. */
+export function latestVersionAction(o: { shown: number; newest: number; copy: 'waiting' | 'building' | 'lost' | 'failed' | 'done' | null; sameVersionWhole?: boolean }): 'none' | 'preparing' | 'ready' {
+  if (o.shown <= 0 || (o.newest <= o.shown && !o.sameVersionWhole)) return 'none';
+  return o.copy === 'done' || o.copy === 'failed' ? 'ready' : 'preparing';
 }
 
 /** The parameters shown under the model (owner 2026-12-29: "hide the locked ones, they take much room"): the ones that can be changed, and the locked

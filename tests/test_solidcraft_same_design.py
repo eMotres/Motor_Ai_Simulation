@@ -40,6 +40,23 @@ def test_components_and_meshes_beside_the_design_are_the_same_design(tmp_path):
     assert STORED == before
 
 
+def test_empty_fields_and_free_names_the_program_writes_out_are_no_difference(tmp_path):
+    def change(doc, blobs):
+        doc["appearances"] = {"bodies": {}}
+        doc["features"][2].update(counters={}, targets=[], param_names=["d1", "d2"])
+    assert _same_design(STORED, packed(tmp_path / "a.sc", change)) is True
+    assert _same_design({**STORED, "appearances": {"bodies": {}}}, packed(tmp_path / "b.sc")) is True
+
+
+def test_a_name_another_step_already_has_and_a_filled_field_refuse_the_copy(tmp_path):
+    stored = copy.deepcopy(STORED)
+    stored["features"][0]["param_names"] = ["d1"]
+    own = lambda d, b: d["features"][0].update(param_names=["d1"])
+    assert _same_design(stored, packed(tmp_path / "a.sc", own)) is True
+    assert _same_design(stored, packed(tmp_path / "b.sc", lambda d, b: (own(d, b), d["features"][2].update(param_names=["d1"])))) is False
+    assert _same_design(STORED, packed(tmp_path / "c.sc", lambda d, b: d["features"][2].update(targets=["Cap"]))) is False
+
+
 @pytest.mark.parametrize("change", [
     lambda d, b: b.update({"blobs/r.records": json.dumps({"bodies": []}).encode()}),
     lambda d, b: b.update({"blobs/m.mesh": mesh_bytes([34.83636] + MESH["positions"][1:], MESH["triangles"])}),

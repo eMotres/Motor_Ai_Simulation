@@ -135,10 +135,19 @@ def _with_single_colors(design: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(step, dict) and isinstance(step.get("meshes"), list) else step for step in design.get("features") or ()]}
 
 
+def _without_empty(value: Any) -> Any:
+    """The value without empty lists and objects under a name: the program writes some of them out and leaves others away."""
+    if isinstance(value, dict):
+        kept = {key: _without_empty(item) for key, item in value.items()}
+        return {key: item for key, item in kept.items() if item != {} and item != []}
+    return [_without_empty(item) for item in value] if isinstance(value, list) else value
+
+
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
-    """Is the design inside the packed file the stored one?  Three things may differ: the name, which the program takes from the file,
+    """Is the design inside the packed file the stored one?  Some things may differ: the name, which the program takes from the file,
     the place of imported solids, components, meshes and drawing sheets, which stand beside the design and not inside it, and the last
-    digits of a mesh colour, which the program keeps in single precision."""
+    digits of a mesh colour, which the program keeps in single precision.  So may empty lists and objects, written out or left away, and
+    the list of a step's own parameters where the stored step has none."""
     with zipfile.ZipFile(packed) as z:
         inside = json.loads(z.read("document.json"))
         for step in inside.get("features") or ():
@@ -161,7 +170,11 @@ def _same_design(stored: Dict[str, Any], packed: str) -> bool:
         if inside.get("drawings"):
             return False                       # sheets in both places: a form this check does not know
         inside["drawings"] = sheets
-    return _with_single_colors({"drawings": [], **inside, "name": ""}) == _with_single_colors({"drawings": [], **stored, "name": ""})
+    taken = {name for step in stored.get("features") or () if isinstance(step, dict) for name in step.get("param_names") or ()}
+    for mine, theirs in zip(stored.get("features") or (), inside.get("features") or ()):
+        if isinstance(mine, dict) and isinstance(theirs, dict) and "param_names" not in mine and not taken & set(theirs.get("param_names") or ()):
+            theirs.pop("param_names", None)        # the program gives a step without names of its own the next free ones
+    return _without_empty(_with_single_colors({**inside, "name": ""})) == _without_empty(_with_single_colors({**stored, "name": ""}))
 
 
 def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:

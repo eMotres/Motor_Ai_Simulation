@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assemblyPartLabel, chooseCadView, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, openingCadModel, designToShow, mayStoreCad, prepareCadNavigation, shownParameters, versionMark, editBlock, openWithoutCopy } from '../cadViewState.ts';
+import { IntlMessageFormat } from 'intl-messageformat';
+import { assemblyPartLabel, chooseCadView, copyOfferState, failedCadFallback, guardedCadStore, hasTypedCadChanges, isCadAccessRevoked, linkedCadModel, openingCadModel, designToShow, latestVersionAction, mayStoreCad, prepareCadNavigation, shownParameters, versionMark, editBlock, editVersionToOpen, nextEditVersion, openWithoutCopy } from '../cadViewState.ts';
 import { wholeSectionCommand } from '../../../modules/cadEditor/editorLifecycle.ts';
 
 test('the page store callback cannot save whole bytes through turn or frame changes', async () => {
@@ -133,33 +134,97 @@ test('who may edit gets the design in the editor at once, without a turn; the ot
   assert.equal(seen({ mayDesign: false }), null);
 });
 
-test('a version is opened once, a newer one of somebody else follows, and changed work is never replaced', () => {
+test('a version is opened once and a newer poll never replaces it', () => {
   assert.equal(seen({ basedOn: 3 }), null);
-  assert.equal(seen({ basedOn: 3, newest: 4 }), 4);
+  assert.equal(seen({ basedOn: 3, newest: 4 }), null);
   assert.equal(seen({ basedOn: 3, newest: 4, unsaved: true }), null);
   assert.equal(seen({ basedOn: 4 }), null, 'the own save stands there before the list knows it');
-  assert.equal(seen({ basedOn: 3, right: 'editing', rightVersion: 5 }), 5);
+  assert.equal(seen({ basedOn: 3, right: 'editing', rightVersion: 5 }), null);
 });
 
-test('an older version is shown as chosen, and the newest again afterwards', () => {
-  assert.equal(seen({ basedOn: 3, pinnedVersion: 1 }), 1);
+test('latest action stays singular and names the newest version', () => {
+  assert.equal(latestVersionAction({ shown: 23, newest: 24, copy: 'building' }), 'preparing');
+  assert.equal(latestVersionAction({ shown: 23, newest: 24, copy: null }), 'preparing');
+  assert.equal(latestVersionAction({ shown: 23, newest: 24, copy: 'done' }), 'ready');
+  assert.equal(latestVersionAction({ shown: 23, newest: 25, copy: 'done' }), 'ready');
+  assert.equal(latestVersionAction({ shown: 24, newest: 24, copy: 'done' }), 'none');
+  assert.equal(latestVersionAction({ shown: 24, newest: 24, copy: 'building', sameVersionWhole: true }), 'preparing');
+  assert.equal(latestVersionAction({ shown: 24, newest: 24, copy: 'done', sameVersionWhole: true }), 'ready');
+  assert.equal(latestVersionAction({ shown: 23, newest: 24, copy: 'failed' }), 'ready');
+});
+
+test('copy failure and timeout make only the explicit offer ready', () => {
+  assert.equal(copyOfferState({ ready: false, code: 'packed_building', shown: 22, seconds: 10 }), 'preparing');
+  assert.equal(copyOfferState({ ready: true, code: '', shown: 22, seconds: 10 }), 'ready');
+  assert.equal(copyOfferState({ ready: false, code: 'packed_failed', shown: 22, seconds: 0 }), 'ready');
+  assert.equal(copyOfferState({ ready: false, code: 'whole_failed', shown: 22, seconds: 0 }), 'ready');
+  assert.equal(copyOfferState({ ready: false, code: 'whole_building', shown: 22, seconds: 300 }), 'ready');
+});
+
+test('Edit targets newest own version, including a newer one discovered during opening', () => {
+  assert.equal(editVersionToOpen({ shown: 22, newest: 24, whole: true, history: false }), 24);
+  assert.equal(editVersionToOpen({ shown: 22, newest: 24, whole: false, history: true }), 24);
+  assert.equal(editVersionToOpen({ shown: 22, newest: 24, whole: false, history: false }), 24);
+  assert.equal(editVersionToOpen({ shown: 24, newest: 24, whole: false, history: false }), null);
+  assert.equal(editVersionToOpen({ shown: 24, newest: 25, whole: false, history: false }), 25);
+  assert.equal(nextEditVersion(24, 25, false), 25);
+  assert.equal(nextEditVersion(24, 25, true), null, 'the take response alone handles its newer version');
+});
+
+test('newest button interpolates version through the ICU formatter in both languages', () => {
+  for (const language of ['en', 'zh-CN']) {
+    const cad = JSON.parse(readFileSync(new URL(`../../../locales/${language}/model3d.json`, import.meta.url), 'utf8')).cad;
+    for (const key of ['latestPreparing', 'latestReady']) {
+      const actual = new IntlMessageFormat(cad[key], language).format({ version: 24 });
+      assert.match(actual, /24/);
+      assert.doesNotMatch(actual, /\{version\}/);
+    }
+  }
+});
+
+test('v22 remains open through v23 and v24 preparation and own save adopts its picture', () => {
+  const opened = { basedOn: 22, newest: 22 };
+  assert.equal(seen(opened), null);
+  assert.equal(seen({ ...opened, newest: 23 }), null);
+  assert.equal(latestVersionAction({ shown: 22, newest: 23, copy: 'building' }), 'preparing');
+  assert.equal(seen({ ...opened, newest: 24 }), null);
+  assert.equal(latestVersionAction({ shown: 22, newest: 24, copy: 'done' }), 'ready');
+  assert.equal(seen({ basedOn: 25, newest: 25, right: 'editing' }), null);
+  assert.equal(seen({ basedOn: 25, newest: 24, right: 'editing' }), null);
+});
+
+test('whole preparation and own save cannot issue an unsolicited editor wish', () => {
+  const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
+  const offer = page.slice(page.indexOf('const offerKey ='), page.indexOf('const web ='));
+  const store = page.slice(page.indexOf('const store = guardedCadStore'), page.indexOf('const change ='));
+  assert.match(offer, /cadApi\.whole\(projectId, picked, newest\)/);
+  assert.doesNotMatch(offer, /setWish\(|openVersion\(/);
+  assert.match(store, /setBasedOn\(got\.number\)/);
+  assert.doesNotMatch(store, /setWish\(|openVersion\(/);
+  assert.doesNotMatch(page, /whole && basedOn > 0 && originRef\.current !== 'whole'/);
+});
+
+test('history opens once on explicit selection and never loops after a fallback', () => {
+  assert.equal(seen({ basedOn: 0, pinnedVersion: 1 }), 1);
+  assert.equal(seen({ basedOn: 3, pinnedVersion: 1 }), null);
   assert.equal(seen({ basedOn: 1, pinnedVersion: 1 }), null);
-  assert.equal(seen({ basedOn: 1 }), 3);
+  assert.equal(seen({ basedOn: 1 }), null);
 });
 
 test('an assembly of other models opens in the editor too, and is seen whole on request', () => {
   assert.equal(seen({ whole: true }), 3);
   assert.equal(seen({ whole: true, basedOn: 3 }), null);
-  assert.equal(seen({ whole: true, basedOn: 3, newest: 4 }), 4);
+  assert.equal(seen({ whole: true, basedOn: 3, newest: 4 }), null);
   assert.equal(seen({ whole: true, basedOn: 3, unsaved: true }), null);
 });
 
 test('there is one picture of the model on the page: the web view only where the editor is not', () => {
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
-  assert.match(page, /const whole = mayDesign && !!pinned && wholeOf !==/);
+  assert.match(page, /if \(pinsKnown\) wholeMode\.current\.whole = !!pinned;/);
+  assert.match(page, /const whole = mayDesign && wholeOf !==/);
   assert.match(page, /const web = !mayDesign;/);
   assert.match(page, /version=\{assemblyVersion\} view=\{web\}/);
-  assert.match(page, /if \(!mine \|\| pinnedRef\.current !== null\) return;[\s\S]*mine\.take\(\)/);
+  assert.match(page, /if \(!mine \|\| pinnedRef\.current !== null \|\| currentVersions\.current\.basedOn !== currentVersions\.current\.newest\) return;[\s\S]*mine\.take\(\)/);
   assert.doesNotMatch(page, /mine\.now\.state !== 'none' && mine\.now\.state !== 'lost'/);
   assert.match(page, /onOrigin: \(next\) =>/);
   assert.match(page, /guardedCadStore\(/);
@@ -227,10 +292,10 @@ test('a link names a model of the project and a version of it, once', () => {
   assert.match(page, /useRef<number \| null>\(initialVersion\)/);
 });
 
-test('the row above the editor names the open version and offers the newest only when the page does not open it by itself', () => {
+test('the row above the editor names the open version and offers every newer version', () => {
   assert.equal(versionMark({ shown: 0, newest: 8, pinned: false, unsaved: false }), null);
   assert.deepEqual(versionMark({ shown: 8, newest: 8, pinned: false, unsaved: true }), { behind: false, offerNewest: false });
-  assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: false }), { behind: true, offerNewest: false });
+  assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: false }), { behind: true, offerNewest: true });
   assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: false, unsaved: true }), { behind: true, offerNewest: true });
   assert.deepEqual(versionMark({ shown: 7, newest: 8, pinned: true, unsaved: false }), { behind: true, offerNewest: true });
   assert.deepEqual(versionMark({ shown: 8, newest: 8, pinned: true, unsaved: false }), { behind: false, offerNewest: true });
@@ -251,10 +316,14 @@ test('editing begins on the newest version alone, and no turn is taken before', 
   assert.equal(editBlock({ waiting: false, shown: 0, newest: 1 }), '');
   assert.equal(editBlock({ waiting: true, shown: 21, newest: 23 }), 'preparing');
   assert.equal(editBlock({ waiting: true, shown: 23, newest: 23 }), 'preparing');       // nothing stands in the editor yet
+  assert.equal(editBlock({ waiting: false, shown: 22, newest: 24 }), 'older', 'an older fallback is on screen and Edit may select newest');
   assert.equal(editBlock({ waiting: false, shown: 21, newest: 23 }), 'older');
   const page = readFileSync(new URL('../ProjectCadModels.tsx', import.meta.url), 'utf8');
-  assert.match(page, /const edit = \(\) => run\(async \(\) => \{\s*if \(blocked\) return;/);
-  assert.match(page, /disabled=\{working \|\| !!blocked\} onClick=\{\(\) => void edit\(\)\}/);
+  assert.match(page, /setEditIntent\(\{ key: activeSelection\.current, version: editTarget, loaded: false \}\)/);
+  assert.match(page, /nextEditVersion\(editIntent\.version, newest, takingEdit\.current\)/);
+  assert.match(page, /waiting: waitingForPacked\?\.shown === null/);
+  assert.match(page, /if \(editTarget !== null\) \{\s*if \(!\(await drop\(\)\)\) return;\s*setPreparingOpen\(null\)/);
+  assert.match(page, /disabled=\{working \|\| blocked === 'preparing'\} onClick=\{\(\) => void edit\(\)\}/);
   assert.match(page, /wholeRef\.current \|\| olderShown\.current\) return;\s*setDirty/);
 });
 

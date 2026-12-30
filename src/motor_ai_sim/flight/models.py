@@ -208,7 +208,7 @@ class S1Motor:
         self.ambient_c = float(ambient_c)
         self.rpm_max = s1.speed_cap(m)
         if self.rpm_max is None:
-            raise FlightError("motor model: voltage prevents every speed at the best current angle")
+            raise FlightError("motor model: the voltage is not enough at any speed with the best current angle")
         self.i_max = s1.current_cap(m)
         w = m.get("winding") or {}
         ctx = pm.MotorCtx(raw, turns=int(w.get("turns") or 1), strip_mm=float(w.get("strip_thickness_mm") or 0.0), k=1.0, f=1.0,
@@ -235,7 +235,7 @@ class S1Motor:
         available = []
         for r in candidate_rpm:
             t = self._max_torque_rpm(r)
-            if t is None:
+            if t is None or t <= 0.0:
                 break  # an interior missing row ends the curve; never interpolate across it
             available.append((r, t))
         self._rpm = [r for r, _ in available]
@@ -262,7 +262,10 @@ class S1Motor:
     def _max_torque_rpm(self, rpm: float) -> Optional[float]:
         s1, m = self.s1, self.m
         values = []
-        for i in [float(x) for x in m["grid"]["I_A"]] + [self.i_max]:
+        top = s1.voltage_current(m, rpm)
+        if top is None:
+            return None
+        for i in [float(x) for x in m["grid"]["I_A"]] + [min(top, self.i_max)]:
             if i <= self.i_max:
                 t = s1.em_torque(m, rpm, i, self.ambient_c)
                 if t is not None:
@@ -283,6 +286,10 @@ class S1Motor:
         if self.v_ref:
             r *= self.v_ref / max(v_bus, 1e-6)
         return r
+
+    def speed_limit(self, v_bus: float) -> float:
+        """The highest rotor speed [rad/s] with a computed point at this bus voltage."""
+        return self._rpm[-1] * RPM2RAD * (max(v_bus, 1e-6) / self.v_ref if self.v_ref else 1.0)
 
     def max_torque(self, omega: float, v_bus: float) -> Optional[float]:
         r = self._scaled_rpm(omega, v_bus)
@@ -329,9 +336,9 @@ class S1Motor:
         else:
             k, x = self._bracket(self._rpm, r)
             ks = [k, k + 1]
-        vals = [self._row_at(k, q) for k in ks]
+        vals = [v for v in (self._row_at(k, q) for k in ks) if v is not None]
         ext = False
-        if any(v is None for v in vals):
+        if not vals:
             self.extrapolated_calls += 1
             return {"I_phase_A": None, "P_elec_W": None, "P_loss_W": None,
                     "extrapolated": True, "reason": "loss_data"}

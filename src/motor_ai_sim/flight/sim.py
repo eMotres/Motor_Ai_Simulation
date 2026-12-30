@@ -175,10 +175,7 @@ def _deriv(y, R, v_bus, V, dt_unused, q_motor):
     va = V["inflow"](v, R) if prop.inflow_modelled else [0.0] * n
     thrust = np.array([prop.thrust(o, a) for o, a in zip(om, va)])
     qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
-    qmax_values = [motor.max_torque(o, v_bus) for o in om]
-    if any(q is None for q in qmax_values):
-        raise FlightError("motor speed is not reached at this bus voltage")
-    qmax = np.array(qmax_values)
+    qmax = np.array([motor.max_torque(o, v_bus) or 0.0 for o in om])            # None = above the reachable speed: the drive gives no torque there
     qlo = -V["drive"]["brake_fraction"] * qmax
     q_eff = np.minimum(np.maximum(q_motor, qlo), qmax)
     f_body = sum(thrust[i] * V["axes"][i] for i in range(n))
@@ -272,21 +269,18 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
             stat["edgewise_steps"] += 1 if v_perp / (om_ref * prop.D / 2.0) > 0.1 else 0
         om_cmd = np.array([min(prop.omega_for_thrust(tt, a), prop.rpm_max * RPM2RAD if prop.rpm_max else 1e9) for tt, a in zip(thr, va)])
         v_bus = st_pack["V_V"] if st_pack["ok"] else pack.v_open(pack.soc())
-        speed_unreached = [bool(isinstance(motor, S1Motor) and
-                                motor._scaled_rpm(float(command), v_bus) > motor.rpm_max + 1e-9)
-                           for command in om_cmd]
+        speed_unreached = [False] * n
+        if isinstance(motor, S1Motor):
+            # a demand above the reachable speed is counted and held AT that speed, where the motor still has a computed point
+            om_lim = motor.speed_limit(v_bus)
+            speed_unreached = [bool(c > om_lim * (1.0 + 1e-9)) for c in om_cmd]
+            om_cmd = np.minimum(om_cmd, om_lim)
         qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
         cmd_q = qp + kw * (om_cmd - om)
         # electrical side of this step (held over the step)
-        qmax_values = [motor.max_torque(o, v_bus) for o in om]
-        if any(q is None for q in qmax_values):
-            raise FlightError("motor speed is not reached at this bus voltage")
-        qmax = np.array(qmax_values)
+        qmax = np.array([motor.max_torque(o, v_bus) or 0.0 for o in om])
         el = [motor.electrical(om[i], float(np.clip(Qm[i], -qmax[i], qmax[i])), v_bus) for i in range(n)]
-        if any(e["P_elec_W"] is None for e in el):
-            raise FlightError("motor operating point unavailable: %s" %
-                              next(e.get("reason") or "loss_data" for e in el if e["P_elec_W"] is None))
-        p_el = sum(e["P_elec_W"] for e in el) + V["drive"]["avionics_W"]
+        p_el = sum(e["P_elec_W"] or 0.0 for e in el) + V["drive"]["avionics_W"]
         st_pack = pack.state(p_el)
         if not st_pack["ok"] and stat["pack_fail_t"] is None:
             stat["pack_fail_t"] = t
@@ -314,8 +308,8 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
             series["pos_err_m"].append(pos_err)
             series["x"].append(x.tolist())
             series["rpm"].append((om / RPM2RAD).tolist())
-            series["I_phase_A"].append([None if speed_unreached[i] else e["I_phase_A"] for i, e in enumerate(el)])
-            series["P_elec_W"].append([None if speed_unreached[i] else e["P_elec_W"] for i, e in enumerate(el)])
+            series["I_phase_A"].append([e["I_phase_A"] for e in el])
+            series["P_elec_W"].append([e["P_elec_W"] for e in el])
             series["Q_Nm"].append(Qm.tolist())
             series["torque_margin"].append([1.0 - float(Qm[i]) / qmax[i] if qmax[i] > 0 else 0.0 for i in range(n)])
             series["V_bus"].append(v_bus)

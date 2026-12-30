@@ -641,6 +641,45 @@ def test_missing_angle_provenance_keeps_numbers_but_flags_them():
     assert s1.speed_cap(m) == 12000.0
 
 
+def test_a_motor_inside_its_voltage_keeps_its_range_and_its_word(tmp_path):
+    """High bus, every stored cell at the best angle: the range ends where the stored model ends, and the reason there is the
+    model's speed limit, not the voltage."""
+    m = _sys_model()
+    m["limits"]["rpm_max"] = 50000.0
+    assert s1.speed_cap(m) == RPM[-1] and s1._voltage_ends_range(m) is False
+    lims = s1.continuous_limits(m)
+    row = s1.solve_point(m, _prop(tmp_path), RPM[-1] + 100.0, ambient_c=25.0, rho=1.18, lims=lims)
+    assert row["ok"] is False and row["binding"] == "speed"
+
+
+def test_a_current_above_the_flux_map_keeps_its_stored_cells():
+    """The flux map may end below the torque grid: that is an unknown voltage, not a voltage limit."""
+    raw = copy.deepcopy(_sys_model())
+    p = raw["psi_map"]
+    keep = [k for k, i in enumerate(p["I_A"]) if i < CUR[-1]]
+    for key in ("I_A", "psi_d_Wb", "psi_q_Wb", "T_Nm"):
+        p[key] = [p[key][k] for k in keep]
+    m = s1.validate_model(raw)
+    assert p["I_A"][-1] < CUR[-1] and s1.phase_voltage(m, RPM[0], CUR[-1], 0.0, 20.0, 0.01) is None
+    assert s1.em_torque(m, RPM[1], CUR[-1], 20.0) == pytest.approx(m["torque_factor"] * m["grid"]["T_Nm"][1][-1], rel=1e-12)
+    assert s1.voltage_current(m, RPM[1]) == s1.current_cap(m)
+    m["grid"]["T_Nm"][1][-1] = None                       # nothing solved there: the current ends with the flux map
+    assert s1.voltage_current(m, RPM[1]) == p["I_A"][-1]
+
+
+def test_a_low_bus_ends_the_range_by_voltage():
+    raw = copy.deepcopy(_sys_model())
+    w = 2 * math.pi * 6000.0 / 60.0 * PP_PAIRS
+    raw["voltage"] = {"m": 0.9, "v_dc_grid": w * PSI_PM * math.sqrt(3) / 0.9}      # the no-load voltage reaches the limit at 6000 rpm
+    m = s1.validate_model(raw)
+    assert s1.speed_cap(m) == pytest.approx(6000.0, rel=1e-6) and s1._voltage_ends_range(m) is True
+    assert "best current angle" in s1.continuous_limits(m)["rpm_max_basis"]
+    lo, hi = s1.voltage_current(m, 5000.0), s1.voltage_current(m, 5900.0)
+    assert 0.0 < hi < lo and s1.em_torque(m, 5900.0, hi * 0.999, 20.0) is not None
+    assert s1.em_torque(m, 5900.0, hi * 1.01, 20.0) is None
+    assert s1.current_for_torque(m, 5900.0, KT * hi * 1.05, 20.0) == (None, "voltage")
+
+
 def test_no_best_angle_speed_is_an_empty_voltage_refusal(monkeypatch, tmp_path):
     m = _sys_model()
     monkeypatch.setattr(s1, "_required_voltage", lambda *args: float("inf"))
@@ -687,7 +726,8 @@ def test_loss_extension_is_flagged_and_stops_after_one_speed_step():
     assert "fe_stator" in s1.losses(only_one_row, 2000.0, 20.0, 20.0)["unavailable"]
     assert s1.current_for_torque(only_one_row, 2000.0, 0.1, 20.0) == (None, "loss_data")
     assert s1.current_for_torque(only_one_row, 2000.0, 0.0, 20.0) == (None, "loss_data")
-    assert s1.load_point(m, 12001.0, 0.1, 20.0, 20.0)["state"] == "loss_data"
+    beyond = s1.load_point(m, 12001.0, 0.1, 20.0, 20.0)              # above the stored end of the model: no point, and not called a voltage limit
+    assert (beyond["state"], beyond["status"]) == ("no_current", "speed")
 
 
 def test_controller_limit_binds_and_drive_variant_is_selected(tmp_path):

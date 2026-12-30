@@ -223,6 +223,22 @@ def test_s1_electrical_refuses_speed_above_the_cap_without_a_held_value():
     assert motor.summary()["angle_unverified"] is True
 
 
+def test_a_demand_above_the_reachable_speed_is_held_at_it_and_counted():
+    """A bus voltage too low for the hover: the flight runs to its end, no rotor passes the reachable speed, and the run says so."""
+    ref = sim.simulate(_s1_vehicle(v_ref=22.0), _mission(duration_s=0.3))
+    assert ref["summary"]["speed_unreached_steps"] == 0
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    top = S1Motor(_raw(), v_ref=22.0)
+    hover = max(max(r) for r in ref["series"]["rpm"])
+    v_ref = ref["series"]["V_bus"][0] * top._rpm[-1] / hover * 1.1                       # the hover speed now lies about 10 % above the reachable one
+    out = sim.simulate(_s1_vehicle(v_ref=v_ref), _mission(duration_s=0.3))
+    assert out["summary"]["speed_unreached_steps"] > 0
+    assert any("in %d step(s)" % out["summary"]["speed_unreached_steps"] in w for w in out["warnings"])
+    assert out["series"]["rpm"][-1][0] < hover
+    assert None not in out["series"]["P_elec_W"][-1]
+
+
 def test_s1_speed_curve_ends_at_an_unusable_interior_row(monkeypatch):
     from motor_ai_sim.flight.models import S1Motor
     from tests.test_propeller_mission import _raw

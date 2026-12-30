@@ -273,7 +273,6 @@ def validate_model(raw: Mapping[str, Any]) -> Dict[str, Any]:
         raise S1Error(f"model: schema must be one of {SCHEMAS}")
     m: Dict[str, Any] = {k: raw[k] for k in raw}
     m.pop("_best_speed_cap", None)
-    m.pop("_best_speed_limits", None)
     m.pop("_best_speed_cap_unreached", None)
     for k in ("R_phase_ohm", "R_temp_C", "magnet_ref_temp_C"):
         if _num(raw.get(k)) is None:
@@ -643,7 +642,7 @@ def speed_cap(m: Mapping[str, Any]) -> Optional[float]:
     mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
     if not mod or not dc:
         return min(top, lim) if lim else top
-    top = lim if lim else 2.0e5
+    top = min(top, lim) if lim else top                   # the stored end of the model: a motor inside its voltage keeps its range
     from motor_ai_sim.best_angle import max_speed as best_max_speed
     r = float(m["R_phase_ohm"])
     temp = float(m["magnet_ref_temp_C"])
@@ -663,6 +662,14 @@ def speed_cap(m: Mapping[str, Any]) -> Optional[float]:
     if isinstance(m, dict):
         m["_best_speed_cap"] = result
     return result
+
+
+def _voltage_ends_range(m: Mapping[str, Any]) -> bool:
+    """True when the best-angle voltage, not the stored end of the model, stops the speed range."""
+    cap = speed_cap(m)
+    lim = _num((m.get("limits") or {}).get("rpm_max"))
+    top = min(float(m["grid"]["rpm"][-1]), lim) if lim else float(m["grid"]["rpm"][-1])
+    return cap is None or cap < top - 1e-3
 
 
 def _required_voltage(m: Mapping[str, Any], rpm: float, current: float, gamma: float,
@@ -685,18 +692,14 @@ def _best_cell(m: Mapping[str, Any], table: Sequence[Sequence[Optional[float]]],
     if m.get("angle_unverified") or not m.get("psi_map") or not mod or not dc:
         value, _ = grid_at(speeds, currents, table, rpm, current, kind=kind)
         return value, False
-    from motor_ai_sim.best_angle import max_speed as best_max_speed
-    voltage = lambda i, angle, speed: _required_voltage(
-        m, speed, i, angle, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
-    search_top = _num((m.get("limits") or {}).get("rpm_max")) or 2.0e5
+    search_top = min(speeds[-1], _num((m.get("limits") or {}).get("rpm_max")) or speeds[-1])
     if rpm > search_top + 1e-6:
         return None, False
-    cache = m.setdefault("_best_speed_limits", {}) if isinstance(m, dict) else {}
-    if current not in cache:
-        cache[current] = best_max_speed(lambda i: _mtpa_gamma(m, i), voltage,
-                                        mod * dc / SQ3, current, search_top)
-    boundary = cache[current]
-    if boundary is None or rpm > boundary + 1e-6:
+    volts = phase_voltage(m, rpm, current, _mtpa_gamma(m, current), float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
+    if volts is None:                                     # a current above the flux map: only what was solved there, nothing beyond it
+        return grid_at(speeds, currents, table, rpm, current, kind=kind)[0], False
+    # the bound carries a rounding margin: the speed and current limits are bisected onto this very line
+    if volts > mod * dc / SQ3 * (1.0 + 1e-9):
         return None, False
     if rpm <= speeds[-1]:
         existing, _ = grid_at(speeds, currents, table, rpm, current, kind=kind)
@@ -768,6 +771,26 @@ def em_torque(m: Mapping[str, Any], rpm: float, I: float, t_magnet_c: float) -> 
     return float(m["torque_factor"]) * t * flux_factor(m, t_magnet_c)
 
 
+def voltage_current(m: Mapping[str, Any], rpm: float) -> Optional[float]:
+    """The largest current up to ``current_cap`` whose best-angle voltage fits at ``rpm``; None = no current fits.
+    A model that cannot be checked answers the current cap."""
+    cap = current_cap(m)
+    vm = m.get("voltage") or {}
+    mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
+    if m.get("angle_unverified") or not m.get("psi_map") or not mod or not dc:
+        return cap
+    from motor_ai_sim.best_angle import max_current as best_max_current
+    voltage = lambda current, gamma, speed: _required_voltage(
+        m, speed, current, gamma, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
+    known = min(cap, float(m["psi_map"]["I_A"][-1]))      # above the flux map no voltage is known: the stored cells decide there
+    fits = best_max_current(lambda current: _mtpa_gamma(m, current), voltage, mod * dc / SQ3, rpm, known)
+    if fits is None or fits < known:
+        return fits
+    g = m["grid"]
+    solved = grid_at(g["rpm"], g["I_A"], g["T_Nm"], rpm, cap, kind="torque")[0] is not None
+    return cap if known >= cap or solved else known
+
+
 def current_for_torque(m: Mapping[str, Any], rpm: float, need_Nm: float, t_magnet_c: float
                        ) -> Tuple[Optional[float], str]:
     """Return the least current meeting torque, or a refusal reason.
@@ -781,19 +804,14 @@ def current_for_torque(m: Mapping[str, Any], rpm: float, need_Nm: float, t_magne
         return None, "voltage"
     speed_limit = speed_cap(m)
     if speed_limit is None or rpm > speed_limit + 1e-6:
-        return None, "voltage"
+        return None, "voltage" if _voltage_ends_range(m) else "speed"
     vm = m.get("voltage") or {}
     mod, dc = _num(vm.get("m")), _num(vm.get("v_dc_grid"))
-    if not m.get("angle_unverified") and m.get("psi_map") and mod and dc:
-        from motor_ai_sim.best_angle import max_current as best_max_current
-        voltage = lambda current, gamma, speed: _required_voltage(
-            m, speed, current, gamma, float(m["magnet_ref_temp_C"]), float(m["R_phase_ohm"]))
-        available = best_max_current(lambda current: _mtpa_gamma(m, current), voltage,
-                                     mod * dc / SQ3, rpm, cap)
-        if available is None:
-            return None, "voltage"
-        voltage_capped = available < cap - 1e-9
-        cap = min(cap, available)
+    available = voltage_current(m, rpm)
+    if available is None:
+        return None, "voltage"
+    voltage_capped = available < cap - 1e-9
+    cap = min(cap, available)
     if need_Nm <= 0:
         if not m.get("angle_unverified") and m.get("psi_map") and em_torque(m, rpm, 0.0, t_magnet_c) is None:
             return None, ("loss_data" if mod and dc and operating_angle(
@@ -1488,7 +1506,9 @@ def limits_of(m: Mapping[str, Any], winding_limit_c: Optional[float] = None,
     return {"winding_C": w, "winding_basis": w_basis,
             "magnet_C": mg, "magnet_basis": str(lim.get("magnet_basis") or "magnet card"),
             "I_max_A": current_cap(m), "I_max_basis": str(lim.get("I_max_basis") or "top of the passport current grid"),
-            "rpm_max": speed_cap(m), "rpm_max_basis": str(lim.get("rpm_max_basis") or "top of the passport speed grid"),
+            "rpm_max": speed_cap(m),
+            "rpm_max_basis": ("the voltage at the best current angle, %g V bus" % _num(m["voltage"]["v_dc_grid"]) if _voltage_ends_range(m)
+                              else str(lim.get("rpm_max_basis") or "top of the passport speed grid")),
             "demag_ref_A": _num(dm.get("I_limit_A")), "demag_ref_magnet_C": _num(dm.get("ref_magnet_C"))}
 
 
@@ -1616,8 +1636,7 @@ def solve_point(m: Mapping[str, Any], prop: pp.Propeller, rpm: float, *, ambient
         "ok": False, "binding": None, "violations": [],
     }
     if lims["rpm_max"] is None or rpm > lims["rpm_max"] + 1e-6:
-        row["binding"] = ("voltage" if not m.get("angle_unverified") and m.get("psi_map")
-                          and (lims["rpm_max"] is None or abs(float(lims["rpm_max"]) - speed_cap(m)) < 1e-5) else "speed")
+        row["binding"] = "voltage" if _voltage_ends_range(m) else "speed"
         return row
     cal = calibration_of(m)
     fp = _fixed_point(m, rpm, q_em, h, ambient_c, cal, drv, pk, 1.0, FIXED_POINT_MAX_IT)
@@ -1990,7 +2009,8 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
         top_ok = max(i for i, r in enumerate(allr) if r["ok"])
         best = allr[top_ok]
         if top_ok == len(allr) - 1:
-            binding, nxt = "speed_range", None             # passes up to the end of the scanned range
+            # passes up to the end of the scanned range: open above, unless the voltage itself ends the range there
+            binding, nxt = ("voltage" if hi >= lims["rpm_max"] - 1e-6 and _voltage_ends_range(m) else "speed_range"), None
         else:
             nxt = allr[top_ok + 1]
             binding = nxt["binding"]

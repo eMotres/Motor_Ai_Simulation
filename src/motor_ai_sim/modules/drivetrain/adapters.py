@@ -69,9 +69,9 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
     if speed_limit is None:
         raise ValueError("motor model: voltage prevents every speed at the best current angle")
     rpm_ax = [float(r) for r in m["grid"]["rpm"] if float(r) <= speed_limit + 1e-9]
-    if not m.get("angle_unverified") and speed_limit > 0 and not any(abs(r - speed_limit) < 1e-6 for r in rpm_ax):
-        rpm_ax.append(speed_limit)
-    rpm_ax.sort()
+    ends_by_voltage = s1._voltage_ends_range(m)
+    if ends_by_voltage and rpm_ax:                      # the torque falls steeply up to the end of the range: five rows there
+        rpm_ax += [rpm_ax[-1] + (speed_limit - rpm_ax[-1]) * f for f in (0.2, 0.4, 0.6, 0.8, 0.98)]
     t_m, t_w = float(m["magnet_ref_temp_C"]), float(m["R_temp_C"])
     cap = s1.current_cap(m)
     cur = [float(i) for i in m["grid"]["I_A"] if float(i) <= cap + 1e-9] + [cap]
@@ -84,7 +84,8 @@ def motor_ir_from_s1_model(m: Mapping[str, Any], *, id: Optional[str] = None, na
     peak: List[float] = []
     available_rpm: List[float] = []
     for r in rpm_ax:
-        vals = [s1.em_torque(m, r, i, t_m) for i in cur]
+        top = s1.voltage_current(m, r) if ends_by_voltage else None
+        vals = [s1.em_torque(m, r, i, t_m) for i in cur + ([top] if top else [])]
         valid = [v for v in vals if v is not None]
         if not valid:
             break  # the IR cannot represent a hole in a speed curve

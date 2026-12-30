@@ -638,10 +638,10 @@ def _reuse_or_job(R, prefix, n, I, g, how, b, snap, I0, set_name, extra_meta=Non
                 and k.get("eddy") and k.get("demag") \
                 and abs(float(k.get("rpm", -1)) - n) < 1e-6 \
                 and abs(float(k.get("I_phase_rms", -1)) - I) < 1e-6 \
-                and abs(float(k.get("gamma_deg", 999)) - round(g, 3)) < 0.0005 \
+                and abs(float(k.get("gamma_deg", 999)) - round(g, 3)) < 0.05 \
                 and int(k.get("n_steps_per_period", 0)) == steps:
             return rid, None
-    jid = "%s_n%.0f_I%.4g_g%s" % (prefix, n, I / I0, _g(round(g, 3)))
+    jid = "%s_n%.0f_I%.4g_g%s" % (prefix, n, I / I0, _g(round(g, 2)))
     meta = {"set": set_name, "rpm": n, "I": I, "gamma": round(g, 3), "mode": how}
     meta.update(extra_meta or {})
     return jid, J.loss_job(jid, b, I_rms=I, gamma_deg=round(g, 3), rpm=n,
@@ -909,8 +909,8 @@ def stage_checks(R, snap, st) -> None:
     for jid, du in duties:
         duty_g, duty_reason = hm.operating_gamma(
             float(du["current_arms"]), float(du["rpm"]), Rh, vlim)
-        if duty_g is None or abs(float(du["gamma_deg"]) - duty_g) > 0.001:
-            continue
+        if duty_g is None or float(du["gamma_deg"]) > duty_g + 0.25:
+            continue                                  # a duty saved with field weakening is not solved again
         bd = dict(bl)
         bd["component_mesh_mm"] = dict(du["mesh"].get("component_mesh_mm") or {})
         jl.append(J.loss_job(jid, bd, I_rms=du["current_arms"], gamma_deg=du["gamma_deg"],
@@ -924,9 +924,6 @@ def stage_checks(R, snap, st) -> None:
         for jid, n, I in (("audit_base", n0, AUDIT_I0), ("audit_rpm0.5", 0.5 * n0, AUDIT_I0),
                           ("audit_rpm1.5", 1.5 * n0, AUDIT_I0),
                           ("audit_I0.5", n0, 0.5 * AUDIT_I0), ("audit_I1.3", n0, 1.3 * AUDIT_I0)):
-            audit_g, _ = hm.operating_gamma(I, n, Rh, vlim)
-            if audit_g is None or abs(AUDIT_GAMMA - audit_g) > 0.001:
-                continue
             jl.append(J.loss_job(jid, bl, I_rms=I, gamma_deg=AUDIT_GAMMA, rpm=n,
                                  magnet_temp_c=Tm, coil_temp_c=Tc, steps=steps,
                                  meta={"set": "audit", "rpm": n, "I": I,

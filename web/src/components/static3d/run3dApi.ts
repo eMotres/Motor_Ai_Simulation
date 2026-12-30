@@ -5,7 +5,7 @@ import { thermalSettings } from '../simulation/coupledApi';
 import { refusalOf } from './requestError';
 import { heatingMode, pointOf2d, requestSettings, type HeatingMode } from './run3dModel';
 import type { BearingRing, MeshDoc, Plan, Progress, RunDoc, Settings } from './run3dModel';
-import type { AssumedRow } from './points3dModel';
+import type { AssumedRow, OtherCard } from './points3dModel';
 
 const BASE = `${((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '')}/api/static3d/runs`;
 const POINTS = BASE.replace(/\/runs$/, '/points');
@@ -16,7 +16,7 @@ async function answer(r: Response): Promise<Response> {
 }
 const json = async <T>(url: string, init?: RequestInit): Promise<T> => (await answer(await fetch(url, init))).json() as Promise<T>;
 const post = <T>(url: string, body?: unknown): Promise<T> => json<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
-export type Point3dView = { bearing_rings?: BearingRing[]; rings_apart?: Array<'A' | 'B'>; duty: string; kind: string; missing: string[]; assumed?: AssumedRow[]; equivalent?: string | null; rows: Array<{ key: string; unit: string; three_d: number | null; two_d: number | null; two_d_ends?: 'with' | 'without' | null; diff: number | null; diff_unit: string }>; marks: Array<{ key: string; value: number; limit: number }>; outdated: Array<{ key: string; part?: string | null; from: unknown; to: unknown; unit?: string }>; other_bearings?: { run: Array<string | null>; stored: Array<string | null> } | null; temperatures?: 'stored' | 'settled'; cooling_words?: string | null; solver?: Record<string, unknown>; note?: string; adopted_utc?: string };
+export type Point3dView = { bearing_rings?: BearingRing[]; rings_apart?: Array<'A' | 'B'>; duty: string; kind: string; missing: string[]; assumed?: AssumedRow[]; equivalent?: string | null; rows: Array<{ key: string; unit: string; three_d: number | null; two_d: number | null; two_d_ends?: 'with' | 'without' | null; diff: number | null; diff_unit: string }>; marks: Array<{ key: string; value: number; limit: number }>; outdated: Array<{ key: string; part?: string | null; from: unknown; to: unknown; unit?: string }>; other_bearings?: { run: Array<string | null>; stored: Array<string | null> } | null; other_cards?: OtherCard[]; temperatures?: 'stored' | 'settled'; cooling_words?: string | null; solver?: Record<string, unknown>; note?: string; adopted_utc?: string };
 export const fetchPoint3d = (die: string, config: string): Promise<{ rows: Point3dView[]; can_write: boolean }> => json(`${POINTS}?die=${encodeURIComponent(die)}&config=${encodeURIComponent(config)}`);
 export const removePoint3d = (die: string, config: string, duty: string): Promise<unknown> => json(`${POINTS}?die=${encodeURIComponent(die)}&config=${encodeURIComponent(config)}&duty=${encodeURIComponent(duty)}`, { method: 'DELETE' });
 

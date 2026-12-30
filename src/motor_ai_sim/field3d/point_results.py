@@ -7,7 +7,7 @@ import re
 from typing import Any, Mapping
 
 from motor_ai_sim import json_store
-from motor_ai_sim.field3d import card2d, compare, coupled_result, inputs, run_format
+from motor_ai_sim.field3d import card2d, compare, coupled_result, inputs, library_print, run_format
 from motor_ai_sim.json_store import StoreUnreadable
 from motor_ai_sim.shaft_convention import has_marker
 
@@ -403,7 +403,7 @@ def form_entry(run, thermal, *, kind, missing, limits, note, equivalent, die_doc
             "bearings": bearings, "bearing_rings": bearing_rings, "point": point, "geometry": copy.deepcopy(geometry),
             "materials": material, "inputs": copy.deepcopy({**{k: run_inputs[k] for k in
                 ("own_cards", "parts", "connection", "star_delta") if k in run_inputs}, "materials": material}),
-            "machine": inputs.fingerprint(identity), "solver": solver,
+            "machine": inputs.fingerprint(identity), "solver": solver, "library": library_print.clean(run.get("library")),
             "limits": saved_limits, "marks": marks, "note": clean_note,
             "adopted_utc": None, "adopted_by": None}
 
@@ -699,6 +699,7 @@ def view(die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str
                         "marks": entry.get("marks") or [],
                         "outdated": _outdated(entry, die_doc, cfg_doc, duty, current_cooling),
                         "other_bearings": {"run": old_bearings, "stored": now_bearings} if old_bearings != now_bearings else None,
+                        "other_cards": library_print.changed(entry.get("library")),
                         "temperatures": entry.get("temperatures"), "bearing_rings": rings,
                         "rings_apart": [ring["end"] for ring in rings
                                         if ring["difference_K"] > BEARING_RINGS_APART_K], "cooling_words": None,

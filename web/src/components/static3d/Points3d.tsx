@@ -3,7 +3,7 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, Table, TableBody, Tabl
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog, type ConfirmState } from '../common/PromptDialogs';
 import { fetchPoint3d, removePoint3d, type Point3dView } from './run3dApi';
-import { assumedLine, bearingRingText, bearingRingWarning, changeText, dateText, differenceText, endsText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
+import { assumedLine, bearingRingText, bearingRingWarning, cardsText, changeText, dateText, differenceText, endsText, hasMarks, kindText, markText, missingText, numberText, quantityText } from './points3dModel';
 import { bearingRingRows } from './run3dModel';
 import { useRememberedView } from '../../lib/useRememberedView';
 
@@ -69,6 +69,7 @@ function MotorPoints3d({ die, config }: { die: string; config: string }) {
           {!!r.missing.length && <Box sx={{ fontSize: 12.5, mt: 0.5 }}>{t('points.missingLabel')}: {r.missing.map((m) => missingText(m, t)).join(', ')}</Box>}
           {!!r.assumed?.length && <Box sx={{ fontSize: 12.5, mt: 0.5, color: r.outdated.length ? 'text.disabled' : 'text.primary' }}>{assumedLine(r.assumed, t)}</Box>}
           {r.other_bearings && <Box sx={{ fontSize: 12.5, mt: 0.5 }}>{t('points.bearings', { run: r.other_bearings.run.map((name) => name || t('points.none')).join(', '), stored: r.other_bearings.stored.map((name) => name || t('points.none')).join(', ') })}</Box>}
+          {!!r.other_cards?.length && <Box role="alert" sx={{ color: 'warning.main', fontSize: 12.5, mt: 0.5 }}>{cardsText(r.other_cards, t)}</Box>}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mt: 0.5, fontSize: 12.5 }}>
             <Box>{t('points.version')}: {String(r.solver?.version ?? '—')}</Box>
             <Box>{t('points.date')}: {dateText(r.adopted_utc, i18n.language)}</Box>

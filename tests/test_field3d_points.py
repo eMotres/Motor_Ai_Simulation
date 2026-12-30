@@ -484,7 +484,7 @@ def test_point_route_writes_only_its_store_and_hides_internal_fields(env, monkey
     assert read.status_code == 200 and len(read.json()["rows"]) == 1
     shown = read.json()["rows"][0]
     assert set(shown) == {"duty", "kind", "missing", "assumed", "equivalent", "rows", "marks", "outdated",
-                          "other_bearings", "temperatures", "bearing_rings", "rings_apart",
+                          "other_bearings", "other_cards", "temperatures", "bearing_rings", "rings_apart",
                           "cooling_words", "solver", "note", "adopted_utc"}
     assert all(name not in read.text for name in (str(env["tmp"]), "field3d_points.json", "vertices", "triangles"))
     second = client.post("/api/static3d/points", json=body, headers=env["admin"])

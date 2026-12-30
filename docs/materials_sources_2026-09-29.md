@@ -61,9 +61,9 @@ else moves.
 
 ## Open items for the owner (verify: true)
 
-- Supplier sheets for the magnets actually bought: Ningbo Permanent Magnetics
-  N52UH and 45SH-F (the cards now use Arnold's same-grade sheets as the
-  independent reference). NPM's sheet may differ in HcJ and resistivity.
+- Supplier sheets for the magnets actually bought: the maker of the
+  N52UH and 45SH-F magnets (the cards now use Arnold's same-grade sheets as the
+  independent reference). The maker's sheet may differ in HcJ and resistivity.
 - Curve files from JFE (10JNEX900: Cat. F2E-001; 20JNEH1200) and Shougang
   (20SW1200) to replace the PersonalLib-origin point sets (they match the
   makers' anchors within 2.4 %).

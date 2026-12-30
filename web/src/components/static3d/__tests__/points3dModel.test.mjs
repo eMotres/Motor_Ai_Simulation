@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { assumedLine, assumedText, bearingRingText, bearingRingWarning, changeText, coolingText, dateText, differenceText, endsText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
+import { assumedLine, assumedText, bearingRingText, bearingRingWarning, cardsText, changeText, coolingText, dateText, differenceText, endsText, hasMarks, kindText, markText, markUnit, missingText, numberText, quantityText } from '../points3dModel.ts';
 import { bearingRingRows } from '../run3dModel.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/field3d.json', import.meta.url), 'utf8')).points;
@@ -145,4 +145,19 @@ test('every known assumption name and inside-air omission have locale words', ()
     assert.ok(locale.missing.inside_air);
   }
   assert.equal(missingText('inside_air', words), 'heat path through the air inside the motor');
+});
+
+test('cards of the library that have other values now are named with what changed, in both languages', () => {
+  const cards = [{ part: 'bearing', card: 'B1', what: ['friction', 'size'] }, { part: 'lubricant', card: 'G1', what: ['gone'] }];
+  const zhWords = instance.getFixedT('zh', 'field3d');
+  instance.addResourceBundle('zh', 'field3d', { points: zh }, true, true);
+  assert.equal(cardsText(cards, words), `Card values have changed since the calculation: bearing B1 (${en.card.what.friction}, ${en.card.what.size}); grease G1 (${en.card.what.gone})`);
+  assert.ok(cardsText(cards, zhWords).includes(`轴承 B1（${zh.card.what.friction}`));
+  assert.equal(cardsText([], words), '');
+  assert.equal(cardsText(null, words), '');
+  assert.ok(cardsText([{ part: 'something', card: 'X', what: ['new_group'] }], words).endsWith('something X (new_group)'));
+});
+
+test('every group of a card has a word', () => {
+  for (const group of ['curve', 'losses', 'conductivity', 'heat', 'remanence', 'temperature', 'size', 'friction', 'viscosity', 'gone']) assert.ok(en.card.what[group] && zh.card.what[group], group);
 });

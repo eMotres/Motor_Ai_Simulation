@@ -192,3 +192,86 @@ def test_new_read_only_lease_stops_before_network(tmp_path, monkeypatch, capsys)
 
 def test_new_is_refused_by_production_lease_gate():
     assert C.agent_account.production_refusal("POST", "/api/cad-editor/projects/project/models") is not None
+
+
+def test_rename_uses_the_save_path_and_exact_body(capsys):
+    asked = []
+    def call(path, method="GET", body=None):
+        asked.append((method, path, json.loads(body) if body else None))
+        return 200, b"{}"
+    assert C.main(["rename", "model/id", "--title", "Revised plate"], call) == 0
+    assert asked == [("PATCH", "api/cad-editor/models/model%2Fid", {"title": "Revised plate"})]
+    assert capsys.readouterr().out.strip() == "renamed model/id"
+
+
+@pytest.mark.parametrize("code,detail", [(403, "Editing permission is required"), (404, "Not found"),
+                                           (422, "title is required")])
+def test_rename_reports_refusal(code, detail, capsys):
+    def call(path, method="GET", body=None):
+        raise urllib.error.HTTPError(path, code, "Refused", {}, io.BytesIO(json.dumps({"detail": detail}).encode()))
+    assert C.main(["rename", "model", "--title", "X"], call) == 1
+    assert f"refused ({code}): {detail}" in capsys.readouterr().err
+
+
+def test_put_title_renames_only_after_version_is_saved(tmp_path, capsys):
+    design = tmp_path / "design.json"
+    design.write_text('{"features": []}', encoding="utf-8")
+    asked = []
+    def call(path, method="GET", body=None):
+        asked.append((method, path))
+        if method == "PUT":
+            return 200, b'{"version":"v0002.sc","based_on":"v0001.sc"}'
+        return 200, b"{}"
+    assert C.main(["put", "model", str(design), "--based-on", "v0001.sc", "--note", "next",
+                   "--title", "Revised plate"], call) == 0
+    assert asked == [("PUT", "api/cad-editor/models/model"), ("PATCH", "api/cad-editor/models/model")]
+    assert "stored as v0002.sc" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failure", [403, 404, 422, None])
+def test_put_reports_saved_version_when_rename_fails(tmp_path, capsys, failure):
+    design = tmp_path / "design.json"
+    design.write_text('{"features": []}', encoding="utf-8")
+    asked = []
+    def call(path, method="GET", body=None):
+        asked.append(method)
+        if method == "PUT":
+            return 200, b'{"version":"v0002.sc","based_on":"v0001.sc"}'
+        if failure is None:
+            raise OSError("the site does not answer")
+        raise urllib.error.HTTPError(path, failure, "Refused", {}, io.BytesIO(b'{"detail":"rename refused"}'))
+    assert C.main(["put", "model", str(design), "--based-on", "v0001.sc", "--note", "next",
+                   "--title", "Bad"], call) == 1
+    captured = capsys.readouterr()
+    assert "stored as v0002.sc" in captured.out
+    assert "version IS saved, but the title is not" in captured.err
+    assert asked == ["PUT", "PATCH"]
+
+
+def test_failed_put_never_renames(tmp_path):
+    design = tmp_path / "design.json"
+    design.write_text('{"features": []}', encoding="utf-8")
+    asked = []
+    def call(path, method="GET", body=None):
+        asked.append(method)
+        raise urllib.error.HTTPError(path, 409, "Conflict", {}, io.BytesIO(b'{"detail":"stale version"}'))
+    assert C.main(["put", "model", str(design), "--based-on", "v0001.sc", "--note", "next",
+                   "--title", "Revised plate"], call) == 1
+    assert asked == ["PUT"]
+
+
+def test_rename_read_only_lease_blocks_patch_before_network(monkeypatch, capsys):
+    monkeypatch.setenv("MOTRES_AGENT_READONLY", "1")
+    monkeypatch.setenv("MOTRES_API", "https://example.invalid")
+    monkeypatch.setenv("MOTRES_AGENT_KEY", "synthetic-test-key")
+    opened = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: opened.append((a, k)))
+    def call(path, method="GET", body=None):
+        return C.agent_account.api_bytes(path, method, body=body)
+    assert C.main(["rename", "model", "--title", "Revised plate"], call) == 1
+    assert opened == [] and "read-only lease" in capsys.readouterr().err
+
+
+def test_project_rename_is_not_on_production_lease_path_list():
+    for path in ("/api/projects/project/cad/models/model", "/api/cad-editor/models/prj-1"):
+        assert C.agent_account.production_refusal("PATCH", path) is not None

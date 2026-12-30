@@ -333,6 +333,8 @@ def test_a_disabled_agent_account_is_out(gated, monkeypatch):
 
 def test_the_agent_list_is_exact():
     ok = auth.agent_cad_model_route
+    assert ok("PATCH", "/api/cad-editor/models/prj-1") and not ok("PATCH", "/api/cad-editor/models/m1")
+    assert not ok("PATCH", "/api/cad-editor/models/prj-1/history") and not ok("PATCH", "/api/projects/p/cad/models/prj-1")
     assert ok("GET", "/api/cad-editor/models") and ok("PUT", "/api/cad-editor/models/m1") and ok("POST", "/api/cad-editor/models/m1/return")
     for method, path in (("DELETE", "/api/cad-editor/models/m1"), ("POST", "/api/cad-editor/models/m1/ticket"), ("PUT", "/api/cad-editor/models"),
                          ("GET", "/api/cad-editor/models/m1/parameters"), ("GET", "/api/cad-editor/models/a/b/history"),
@@ -584,9 +586,38 @@ def test_agent_creation_defaults_restriction_without_granting_its_author_access(
     assert client.get(base + "/history", headers=who["agent"]).status_code == 200
     assert client.get(base + "/versions/v0001.sc/file", headers=who["agent"]).content == _design().encode()
     assert client.put(base, headers=who["agent"], json={"text": _design(), "note": "Edit", "based_on": "v0001.sc"}).status_code == 200
+    assert client.patch(f"/api/projects/example-project/cad/models/{mid}", headers=who["agent"],
+                        json={"title": "Revised plate"}).status_code in (403, 404)
     assert client.patch(f"/api/projects/example-project/cad/models/{mid}", headers=who["agent"], json={"for_work": False}).status_code in (403, 404)
+    record = json.loads((folder / "model.json").read_text())
+    for body in ({"title": "x", "for_work": False}, {"for_work": False}, {}, {"title": ""}, {"title": "bad\nname"}):
+        assert client.patch(base, headers=who["agent"], json=body).status_code == 422, body
+    assert json.loads((folder / "model.json").read_text()) == record
+    versions = {p.name: p.read_bytes() for p in folder.glob("v*")}
+    answer = client.patch(base, headers=who["agent"], json={"title": " Revised plate "})
+    assert answer.status_code == 200 and answer.json() == {"id": mid, "title": "Revised plate"}
+    assert json.loads((folder / "model.json").read_text()) == {**record, "title": "Revised plate"}
+    assert {p.name: p.read_bytes() for p in folder.glob("v*")} == versions
+    assert client.patch(base, headers=who["engineer"], json={"title": "No"}).status_code == 403
     store.mutate_project("example-project", lambda p: p.update(members=[]))
     assert client.get(base + "/versions/v0002.sc/file", headers=who["agent"]).status_code == 404
+    assert client.patch(base, headers=who["agent"], json={"title": "No"}).status_code == 404
+    assert client.patch("/api/cad-editor/models/synthetic", headers=who["agent"], json={"title": "No"}).status_code == 403
+    assert client.patch("/api/cad-editor/models/synthetic", headers=who["owner"], json={"title": "No"}).status_code == 404
+
+
+def test_gated_project_rename_is_available_to_admin_and_keeps_version_bytes(gated):
+    client, model, who = gated
+    path = "/api/projects/example-project/cad/models/prj-example"
+    source = model.parent.parent / "project_models" / "prj-example" / "v0001.sc"
+    before = source.read_bytes()
+    renamed = client.patch(path, headers=who["owner"], json={"title": "Revised plate"})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Revised plate"
+    assert source.read_bytes() == before
+    listed = client.get("/api/cad-editor/models", headers=who["owner"]).json()["models"]
+    assert next(item for item in listed if item["id"] == "prj-example")["title"] == "Revised plate"
+    assert client.get("/api/cad-editor/models/prj-example/versions/v0001.sc/file",
+                      headers=who["owner"]).content == before
 
 
 @pytest.mark.parametrize("body,status", [

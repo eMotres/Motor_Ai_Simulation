@@ -476,17 +476,47 @@ def create(project_id: str, user: dict, title: str, content: bytes, note: str, a
     return _model_row(p, row, user)
 
 
+def rename(p: Path, user: dict, value: Any, allowed=lambda: None) -> dict:
+    """The title of a stored model, for the page and for the agents' bridge; the caller has checked the right, ``allowed`` asks it again
+    under the lock.  Nothing but the title changes; every project that shows the model gets the line in its history."""
+    if isinstance(value, str) and any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in value):
+        raise HTTPException(422, "title contains control characters")
+    title, old = _title(value), []
+
+    def change(doc: dict) -> None:
+        old.append(doc["title"])
+        doc["title"] = title
+    with json_store.lock_for(p / "model.json"):              # one thread may take it twice (``file_lock.StoreLock``)
+        allowed()
+        row = json_store.read_json_strict(p / "model.json", None)
+        if not isinstance(row, dict) or not isinstance(row.get("projects"), list):
+            raise HTTPException(404, "Not found")
+        if row["title"] != title:
+            row = _edit_record(p, change)
+    for project_id in dict.fromkeys(row["projects"]) if old else ():
+        _audit(project_id, user, "cad.rename", row["id"], {"old_title": old[0], "new_title": title})
+    return row
+
+
 @router.patch("/{project_id}/cad/models/{model_id}")
 async def set_visibility(request: Request, project_id: str, model_id: str):
-    user, _project = _open(request, project_id, admin=True)
-    p, _row = _model(project_id, model_id)
+    user, _project = _open(request, project_id)
     body = await _body(request)
-    if set(body) != {"for_work"} or not isinstance(body["for_work"], bool):
-        raise HTTPException(422, "Send for_work as a boolean")
-    def mark(doc: dict) -> None:
-        doc["for_work"] = body["for_work"]
-    row = await run_in_threadpool(_edit_record, p, mark)
-    await run_in_threadpool(_audit, project_id, user, "cad.visibility", model_id, {"for_work": row["for_work"]})
+    if set(body) == {"for_work"}:
+        _open(request, project_id, admin=True)
+        if not isinstance(body["for_work"], bool):
+            raise HTTPException(422, "Send for_work as a boolean")
+        p, _row = _model(project_id, model_id)
+        def mark(doc: dict) -> None:
+            doc["for_work"] = body["for_work"]
+        row = await run_in_threadpool(_edit_record, p, mark)
+        await run_in_threadpool(_audit, project_id, user, "cad.visibility", model_id, {"for_work": row["for_work"]})
+    elif set(body) == {"title"}:
+        _open(request, project_id, edit=True)
+        p, _row = _model(project_id, model_id)
+        row = await run_in_threadpool(rename, p, user, body["title"])
+    else:
+        raise HTTPException(422, "Send exactly for_work or title")
     return JSONResponse(_model_row(p, row, user), headers=_HEADERS)
 
 

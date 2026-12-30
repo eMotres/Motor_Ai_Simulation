@@ -808,6 +808,71 @@ def test_visibility_toggle_is_admin_only_strict_and_immediate(client):
     assert call(client, "customer", "GET", f"/{mid}/versions").status_code == 404
 
 
+def test_rename_updates_shared_views_without_changing_versions(client, monkeypatch):
+    mid = new(client)
+    assert call(client, "admin", "POST", f"/{mid}/projects", json={"project_id": "proj2"}).status_code == 200
+    assert call(client, "admin", "POST", f"/{mid}/publish", json={"version": 1}).status_code == 200
+    assert save(client, mid, 1, plate(8), note="second").status_code == 200
+    folder = client.models / mid
+    before = {p.name: p.read_bytes() for p in folder.iterdir() if p.name != "model.json" and p.is_file()}
+    original = json.loads((folder / "model.json").read_text())
+    writes = []
+    edit = PC._edit_record
+    monkeypatch.setattr(PC, "_edit_record", lambda *args: (writes.append(True), edit(*args))[1])
+
+    renamed = call(client, "admin", "PATCH", f"/{mid}", json={"title": "  Revised plate  "})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Revised plate"
+    after = json.loads((folder / "model.json").read_text())
+    assert {k: v for k, v in after.items() if k != "title"} == {k: v for k, v in original.items() if k != "title"}
+    assert {p.name: p.read_bytes() for p in folder.iterdir() if p.name != "model.json" and p.is_file()} == before
+    for pid in ("proj1", "proj2"):
+        path = f"/api/projects/{pid}/cad/models"
+        headers = {"Authorization": "Bearer admin"}
+        assert client.get(path, headers=headers).json()["models"][0]["title"] == "Revised plate"
+        history = client.get(path + f"/{mid}/versions", headers=headers).json()["versions"]
+        assert [v["number"] for v in history] == [2, 1]
+        opened = client.get(path + f"/{mid}/versions/2", headers=headers)
+        assert opened.json()["title"] == "Revised plate" and opened.json()["text"] == plate(8)
+    assert audit(client).count("cad.rename") == 1
+    for pid in ("proj1", "proj2"):                            # every project that shows the model has the line
+        record = json.loads((client.root.parent / pid / "audit.jsonl").read_text().splitlines()[-1])
+        assert record["action"] == "cad.rename"
+        assert record["details"] == {"old_title": "Test plate", "new_title": "Revised plate"}
+    assert "Revised plate v2" in client.downloads.read_text()
+    bridge = f"/api/cad-editor/models/{mid}"
+    headers = {"Authorization": "Bearer admin"}
+    assert next(m for m in client.get("/api/cad-editor/models", headers=headers).json()["models"]
+                if m["id"] == mid)["title"] == "Revised plate"
+    assert [v["version"] for v in client.get(bridge + "/history", headers=headers).json()["versions"]] == ["v0002.sc", "v0001.sc"]
+    assert client.get(bridge + "/versions/v0002.sc/file", headers=headers).content == plate(8).encode()
+    assert call(client, "admin", "PATCH", f"/{mid}", json={"title": "Revised plate"}).status_code == 200
+    assert writes == [True] and audit(client).count("cad.rename") == 1
+
+
+def test_rename_permissions_and_exact_body_leave_record_untouched(client):
+    mid = new(client)
+    record = client.models / mid / "model.json"
+    before = record.read_bytes()
+    for who, status in (("staff", 403), ("reader", 403), ("outsider", 404)):
+        assert call(client, who, "PATCH", f"/{mid}", json={"title": "Other"}).status_code == status
+    for body in ({"title": "Other"}, {"for_work": False, "title": "Other"}):
+        assert call(client, "outsider", "PATCH", f"/{mid}", json=body).status_code == 404
+    for body in ({}, {"title": "Other", "for_work": False}, {"title": "Other", "extra": 1},
+                 {"title": ""}, {"title": " "}, {"title": 1}, {"title": "x" * (PC._TITLE_MAX + 1)},
+                 {"title": "bad\nname"}, {"title": "bad\u0085name"}):
+        assert call(client, "admin", "PATCH", f"/{mid}", json=body).status_code == 422, body
+        assert record.read_bytes() == before
+    assert audit(client) == ["cad.create"]
+
+
+def test_editor_role_switch_allows_rename_but_not_visibility(client, monkeypatch):
+    mid = new(client)
+    monkeypatch.setattr(PC, "EDITOR_ROLES", frozenset({"admin", "engineer"}))
+    assert call(client, "staff", "PATCH", f"/{mid}", json={"title": "Engineer revision"}).status_code == 200
+    assert call(client, "staff", "PATCH", f"/{mid}", json={"for_work": True}).status_code == 403
+    assert call(client, "admin", "GET").json()["models"][0]["title"] == "Engineer revision"
+
+
 def test_page_creation_and_link_share_the_model_cap(client, monkeypatch):
     monkeypatch.setattr(PC, "MAX_MODELS", 1)
     first = call(client, "admin", "POST", json={"title": "One", "text": plate()})

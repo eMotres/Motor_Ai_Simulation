@@ -203,7 +203,7 @@ CLOSED: tuple[tuple[str, str], ...] = tuple((r.replace("~", PRODUCTION, 1), why)
               /api/presets/{preset_id}/settings"""),
     (DRAWN, "/api/projects/{project_id}/schemas/*"),
     (IN_EDITOR, "/api/projects/{project_id}/cad/models/{model_id}/versions/{number}/whole"),
-    # Includes the administrator-only model visibility PATCH; the assistant cannot grant access.
+    # Includes model title edits and administrator-only visibility; both stay in the editor.
     (IN_EDITOR, "/api/projects/{project_id}/cad/models/{model_id}"),
     (IN_EDITOR, "/api/projects/{project_id}/cad/*"),
     (NO_BUTTON, """~/proposals

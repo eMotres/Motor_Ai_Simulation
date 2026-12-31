@@ -53,7 +53,6 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { createFromHandoff } from '../../../lib/support';
   import ProjectDocuments from './ProjectDocuments';
 import ProjectProductions from './ProjectProductions';
-import ProjectMachining from './ProjectMachining';
 import { machiningText } from '../machiningText';
   import ProjectModel3DTabLabel from '../../../components/model3d/ProjectModel3DTabLabel';   // tab "3D model" (owner 2026-11-22); the viewer is lazy
   import { lazy as lazyModel3d, Suspense as Model3DSuspense } from 'react';
@@ -113,6 +112,7 @@ const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../comp
 const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
 const ProjectContract = lazyContract(watchContractChunk(() => import('../../../components/contract/ProjectContract')));   // section "Contract" (owner 2026-11-22): loads when the tab opens
 const StrengthRuns = lazyModel3d(watchModel3dChunk(() => import('../../structural/StrengthRuns')));   // tab "Strength" (owner 2026-12-26)
+const ProjectMachining = lazyModel3d(watchModel3dChunk(() => import('./ProjectMachining')));   // tab "Machining" (owner 2026-12-30): the 3-D viewer loads when the tab opens
 const ProjectSchemas = lazyModel3d(watchModel3dChunk(() => import('./ProjectSchemas')));   // tab "Schemas" (owner 2026-12-26): the diagram canvas loads when the tab opens
 type ViewTab = 'specification' | 'schemas' | 'motors' | 'strength' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'machining' | 'contract' | 'certification';
 const DEFAULT_DRAFT: SpecDraft = { schema_version: 2, fields: {}, mission_profile: [], production: {} };
@@ -1032,7 +1032,7 @@ export default function DevelopmentPage() {
     {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
     {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} takeLinkItem={(id) => { const l = linkModel.current; if (l?.id !== id) return undefined; linkModel.current = null; return l.item; }} onMachiningOpen={() => void openTab('machining')} /></Model3DSuspense>}
-    {view === 'machining' && canMachining && <ProjectMachining projectId={selected.id} t={tr} language={i18n.language} canEdit={canEditProject || canManageGlobally} />}
+    {view === 'machining' && canMachining && <Model3DSuspense fallback={<CircularProgress size={18} /></Model3DSuspense>}><ProjectMachining projectId={selected.id} t={tr} language={i18n.language} canEdit={canEditProject || canManageGlobally} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}

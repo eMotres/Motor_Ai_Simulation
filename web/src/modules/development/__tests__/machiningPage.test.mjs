@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { machiningText } from '../machiningText.ts';
-import { aggregateMachiningVerdicts, completedVersion, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst } from '../machiningLogic.ts';
+import { aggregateMachiningVerdicts, completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, setupName, toolName, verdictInfo, visibleOperations, worst } from '../machiningLogic.ts';
 import { startMachiningVerdictPoll } from '../machiningVerdictPoll.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/development.json',import.meta.url),'utf8')).machining;
@@ -24,6 +24,7 @@ test('verdict, time and retention follow a finished result',()=>{
   assert.deepEqual(verdictInfo({verdict:'Cannot be made: 3 places',issue_count:5}),{kind:'error',count:3});
   assert.deepEqual(verdictInfo({verdict:'Gear: teeth are cut on a gear machine, not checked here',issue_count:15}),{kind:'neutral',count:0});
   assert.deepEqual(verdictInfo({verdict:'Could not be checked: calculation failed',issue_count:1}),{kind:'unchecked',count:0});
+  assert.deepEqual(verdictInfo({verdict:'Needs a small cutter: D2'}),{kind:'small',count:0,tool:'D2'});
   assert.equal(worst({low:7,nominal:10,high:17}),'17.0');
   assert.equal(worst(null),'—');
   assert.equal(completedVersion({version:38,last_finished_version:37,state:'running'}),37);
@@ -69,6 +70,7 @@ test('model chip uses the worst part verdict, never green for gears or failed ch
   assert.deepEqual(aggregateMachiningVerdicts([can,gear,warning]),{verdict:'warning',issues:2});
   assert.deepEqual(aggregateMachiningVerdicts([can,gear,warning,hard]),{verdict:'cannot',issues:3});
   assert.deepEqual(aggregateMachiningVerdicts([can,failed]),{verdict:'unchecked',issues:0});
+  assert.deepEqual(aggregateMachiningVerdicts([can,{verdict:'Needs a small cutter: D2'}]),{verdict:'small',issues:0});
   assert.equal(aggregateMachiningVerdicts([{verdict:'unknown'}]).verdict,'warning');
 });
 
@@ -104,11 +106,7 @@ test('machining page keeps the main list to selected parts and marks missing mat
   assert.match(page,/!summary\.material_given/);
   assert.match(page,/patch\.material !== undefined \? Boolean\(patch\.material\.trim\(\)\)/);
   assert.match(page,/model\.state === 'no_parts'/);
-  assert.match(page,/visibleRecord\.estimate\?\.route_complete === false/);
-  assert.match(en.routeIncomplete,/total time and cost are unavailable/);
-  assert.ok(zh.routeIncomplete);
-  assert.match(machiningText('sl-SI','routeIncomplete',undefined,fallback),/skupni čas/);
-  assert.match(machiningText('ru-RU','routeIncomplete',undefined,fallback),/общее время/);
+  assert.match(page,/estimateForDisplay\(visibleRecord\?\.estimate\)/);
   assert.match(page,/setInterval\(\(\) => void refresh\(\), 15000\)/);
   assert.match(en.materialNotGiven,/aluminium assumed/);
   assert.ok(zh.materialNotGiven);
@@ -164,4 +162,34 @@ test('only radial drilling on round stock shows indexed tooling once',()=>{
   assert.ok(zh.indexedDrilling);
   assert.match(machiningText('sl-SI','indexedDrilling',undefined,fallback),/4\. osjo/);
   assert.match(machiningText('ru-RU','indexedDrilling',undefined,fallback),/4-й осью/);
+});
+
+test('nominal partial estimate and plain tool names',()=>{
+  const partial={route_complete:false,minutes:null,estimated_operations_minutes:{low:40,nominal:56,high:91},estimated_operations_cost:{nominal:38,high:64},owner_cost:{total:null}};
+  assert.deepEqual(estimateForDisplay(partial),{minutes:'56.0',cost:partial.estimated_operations_cost,partial:true});
+  assert.equal(nominal({nominal:0,high:20}),'0.0');
+  assert.equal(toolName('DRILL2'),'Drill 2 mm');
+  assert.equal(toolName('END_MILL10'),'End mill 10 mm');
+  assert.equal(toolName('D10'),'End mill 10 mm');
+  assert.equal(toolName('D4_R1_BULL'),'End mill 4 mm / R1');
+  assert.equal(toolName('CSINK90'),'Countersink 90°');
+  assert.equal(toolName('TAP_M2'),'Tap M2');
+  assert.equal(toolName('OD_GROOVE_BLADE_W0.6_REACH16_HOLDER_D12'),'Grooving blade');
+  assert.equal(toolName('TURN_OD'),'Turning tool');
+  assert.equal(toolName('BORING_BAR'),'Turning tool');
+  assert.equal(setupName('S1'),'Setup 1');
+  assert.equal(setupName('T1'),'Setup 1');
+  assert.deepEqual(visibleOperations([{minutes:{nominal:0}},{minutes:{nominal:2.5}},{included:false,minutes:{nominal:3}}]).map((op)=>op.minutes.nominal),[2.5]);
+  assert.deepEqual(visibleOperations([{included:false,type:'threading',time_source:'unestimated',minutes:null},{included:false,type:'turning',minutes:{nominal:0}},{required:true,included:false,type:'gear_cutting',time_source:'unestimated',minutes:null}]).map((op)=>op.type),['threading','gear_cutting']);
+  assert.equal(operationMinutes({nominal:.03,high:.08}),'<0.1');
+  assert.deepEqual(notCheckedGroups([{id:1,kind:'design_hole_unmatched'},{id:2,kind:'design_hole_unmatched'},{id:3,kind:'thread_process_unresolved'},{id:4,kind:'swept_residual',reason:'Below the declared 1 mm3 component reporting floor;'}]),[{key:'notCheckedHole',count:2},{key:'notCheckedThread',count:1},{key:'notCheckedSmall',count:1}]);
+});
+
+test('newest finished version is selected when the catalogue refreshes',()=>{
+  const models=[{model_id:'A',version:38,state:'ready',display_version:38},{model_id:'A',version:39,state:'ready',display_version:39},{model_id:'B',version:5,state:'ready'}];
+  assert.equal(newestFinishedModel(models,'A')?.version,39);
+  const page=readFileSync(new URL('../components/ProjectMachining.tsx',import.meta.url),'utf8');
+  assert.match(page,/window\.addEventListener\('focus', update\)/);
+  assert.match(page,/document\.addEventListener\('visibilitychange', update\)/);
+  assert.match(page,/recordKey === `\$\{model\?\.model_id\}:\$\{finishedVersion\}/);
 });

@@ -2,8 +2,9 @@
 import pytest
 import numpy as np
 from motor_ai_sim.machining.engine import _plain_verdict
-from motor_ai_sim.machining.planner.stock_routes import design_number, feature_cylinder, thread_bore
-from motor_ai_sim.machining.planner.assemble import qualify_gear_tooth_issues
+from motor_ai_sim.machining.planner.stock_routes import design_number, exact_drill, feature_cylinder, thread_bore
+from motor_ai_sim.machining.planner.assemble import knowledge_gap, qualify_gear_tooth_issues
+from motor_ai_sim.machining.planner.mesh_export import region_triangles
 from motor_ai_sim.machining.checker.kernel import candidate_directions, minimum_cover, surface_samples
 
 
@@ -62,6 +63,56 @@ def test_thread_face_matches_analytic_bore_and_depth():
     assert match["axial_range_mm"][1] - match["axial_range_mm"][0] == 8
     assert feature_cylinder({"face": [8, 6, 11]}, faces) is None
     assert feature_cylinder({"type": "hole"}, faces) is None
+
+
+def test_split_step_cylinder_is_one_hole_only_when_coaxial():
+    face = {"face": 31, "type": "Cylinder", "internal": True,
+            "axis": [0, 0, 1], "axis_origin_mm": [3, 4, 0],
+            "axial_range_mm": [0, 2], "radius_mm": 2}
+    hole = {"type": "hole", "position": [3, 4, 2],
+            "direction": [0, 0, -1], "diameter_mm": 4}
+    split = dict(face, face=32)
+    match = feature_cylinder(hole, [face, split])
+    assert match["group_faces"] == [31, 32]
+    assert feature_cylinder(hole, [face, dict(split, axis_origin_mm=[3.05, 4, 0])]) is None
+    assert feature_cylinder(hole, [face, dict(split, axis_origin_mm=[3, 4, .05])]) is None
+
+
+def test_nearby_drill_diameter_is_not_claimed_as_exact():
+    tools = [{"name": "DRILL4.04", "kind": "drill", "diameter": 4.04},
+             {"name": "D4", "kind": "endmill", "diameter": 4}]
+    assert exact_drill(tools, 4.0) is None
+    tools.append({"name": "DRILL4", "kind": "drill", "diameter": 4.0})
+    assert exact_drill(tools, 4.0)["name"] == "DRILL4"
+
+
+def test_part_surface_and_coloured_region_are_disjoint():
+    triangles = np.array([[[0., 0., 0.], [.5, 0., 0.], [0., .5, 0.]],
+                          [[2., 0., 0.], [2.5, 0., 0.], [2., .5, 0.]]])
+    witnesses = {"setup": np.array([0, -1]), "cutter": np.array([0, -1])}
+    check = {"strategy": [{"setup": "S1", "cutter": "D2"}],
+             "process_tools": [{"name": "D2"}], "input": {"cutters": []}}
+    groups = region_triangles(triangles, witnesses, check)
+    assert len(groups["region_1"]) == len(groups["part"]) == 1
+    assert np.allclose(groups["region_1"][0], triangles[0])
+    assert np.allclose(groups["part"][0], triangles[1])
+
+
+def test_knowledge_gap_keeps_hard_geometry_and_non_tooth_remainder_visible():
+    floor = {"kind": "swept_residual", "severity": "check",
+             "reason": "Below the declared 1 mm3 component reporting floor; sampled residual is not proof of impossibility."}
+    shoulder = {"kind": "swept_residual", "severity": "check",
+                "reason": "External coaxial shoulder candidate is outside the checked end-mill sweep; insert access unverified."}
+    assert knowledge_gap(floor) and knowledge_gap(shoulder)
+    assert knowledge_gap({"kind": "design_hole_unmatched", "severity": "check"})
+    assert knowledge_gap({"kind": "thread_process_unresolved", "severity": "check"})
+    assert not knowledge_gap(dict(floor, severity="refuse"))
+    assert not knowledge_gap({"kind": "swept_residual", "severity": "refuse",
+                              "diagnosis": "occluded ledge / undercut"})
+    assert not knowledge_gap({"kind": "sharp_concave_edge", "severity": "refuse",
+                              "feature_kind": "pin_groove"})
+    assert not knowledge_gap({"kind": "swept_residual", "severity": "check",
+                              "reason": "A sampled remainder extends beyond the periodic tooth band; separate non-tooth process review required."})
 
 
 def test_thread_uses_exact_linked_hole_geometry():

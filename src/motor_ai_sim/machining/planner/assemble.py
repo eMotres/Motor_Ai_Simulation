@@ -19,6 +19,16 @@ def source_hash():
     for path in sorted(list(Path(__file__).parent.glob('*.py'))+list(Path(__file__).parent.glob('*.html'))):h.update(path.name.encode());h.update(path.read_bytes())
     return h.hexdigest()
 
+def knowledge_gap(issue):
+    """Only process evidence and sub-floor samples leave physical place counts."""
+    if issue.get('kind') in ('design_hole_unmatched','thread_process_unresolved'):
+        return True
+    if issue.get('kind')!='swept_residual' or issue.get('severity')!='check':
+        return False
+    reason=str(issue.get('reason',''))
+    return (reason.startswith('External coaxial shoulder candidate is outside the checked end-mill sweep;') or
+            reason.startswith('Below the declared 1 mm3 component reporting floor;'))
+
 def qualify_gear_tooth_issues(issues, model):
     """Qualify only a source-linked, periodic axial tooth-edge pattern.
 
@@ -229,6 +239,26 @@ def build_part(source,out,rates_path):
             row['small_cutter_feature']=f"Milled inner corner R{corner['radius_mm']:g} on face {corner['face']}"
             row['small_cutter_point_mm']=corner['point_mm']
             row['small_cutter_locations']=[{'face':r['face'],'radius_mm':r['radius_mm'],'point_mm':r['point_mm']} for r in corners]
+    # These are process-knowledge gaps, not physical places.  Keep the raw
+    # checker file intact and classify the planner's final issue list before
+    # producing either the scene colours or the customer verdict.
+    resolved_holes=set()
+    for issue in c['issues']:
+        if issue.get('kind')!='design_hole_unmatched':continue
+        point=np.asarray(issue.get('point_mm',[]),float)
+        if point.shape!=(3,):continue
+        matches=[]
+        for feature in m.get('design_features',[]):
+            if str(feature.get('type',feature.get('kind',''))).lower() not in ('hole','solid.hole'):continue
+            position=np.asarray(feature.get('position',[]),float)
+            if position.shape!=(3,) or np.linalg.norm(point-position)>.01:continue
+            bore=feature_cylinder(feature,m['faces'])
+            if bore and any(abs(float(np.dot(s['direction'],bore['axis'])))>.995 for s in c['setups']):matches.append(bore)
+        if len(matches)==1:resolved_holes.add(issue.get('id'))
+    not_checked=[{'id':i.get('id'),'kind':i.get('kind','unknown'),'reason':i.get('reason',''),
+                  'point_mm':i.get('point_mm')} for i in c['issues'] if knowledge_gap(i)]
+    not_checked=[i for i in not_checked if i['id'] not in resolved_holes]
+    c['issues']=[i for i in c['issues'] if not knowledge_gap(i)]
     raw,nodes,pitch=export_mesh(m,t,c,w,res);read_glb(raw)
     regions=[]
     for i,r in enumerate(c['strategy']):
@@ -245,7 +275,7 @@ def build_part(source,out,rates_path):
                'region_method':'Witness-cell tessellation on STEP triangles; homogeneous triangles merged. Boundaries sampled at 1 mm, not toolpaths.',
                'residual_method':'Boundary of occupied display cells from retained robust samples; sample cap can omit detail. Use numerical check volumes, never mesh volume.',
                'remaining_scope':'Final union residual after all candidate setups; red is unresolved hard geometry, amber is process review, grey is unassigned display evidence.'},
-       'setups':[dict(s,part_node=nodes['part'],remaining_node=nodes.get('remaining'),review_node=nodes.get('remaining_review'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
+       'setups':[dict(s,part_node=nodes.get('part'),remaining_node=nodes.get('remaining'),review_node=nodes.get('remaining_review'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
        'regions':regions,'issues':c['issues'],'remaining_material':c['remaining_material'],'thin_sections':c['thin_sections'],'questions':c['optimisation_questions'],'limits':c['limitations'],
        'drawing':{'provided':False,'status':'Required to confirm threads, coating, fits and inspection limits.'}}
     p['name']=c['name'].replace('manufacturing','').replace('_',' ').strip()
@@ -255,12 +285,28 @@ def build_part(source,out,rates_path):
     if any(i.get('process_review') for i in c['issues']):p['questions'].insert(0,'Which gear-cutting process can form the numbered tooth edges, with verified setup, tool and cycle time?')
     if pending_faces:p['questions'].insert(0,'Which thread designation, core drill, tap reach and gauge apply to the numbered periodic bore details? Confirm from the drawing; do not enlarge them as milling corners.')
     p['internal_turning']=c.get('internal_turning',{});p['indexing']=c.get('indexing',{});p['process_tools']=c.get('process_tools',c['input']['cutters']);p['resolution']=c['resolution'];p['sampling_specks']=c.get('sampling_specks',[])
+    # Presentation contract: checker uncertainty is retained as evidence but
+    # is folded into neutral metadata rather than becoming a physical verdict.
+    p['not_checked']=not_checked
+    p['not_counted']=[]
+    if c.get('gear_scope'):
+        p['not_counted'].append({'kind':'gear teeth','count':int(c.get('gear_scope',{}).get('tooth_count',0) or 0)})
     if c.get('gear_scope'):
         p['gear_cutting_review']=c['gear_cutting_review']
         p['gear_scope']=c['gear_scope']
     if c.get('turning_residual_proofs'):
         p['turning_residual_proofs']=c['turning_residual_proofs']
     p=route(p,c,m,t,rates)
+    omitted=[o for o in p.get('route',[]) if o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting']
+    for kind,label in (('threading','threads'),('drilling','holes'),('od_grooving','annular grooves')):
+        count=sum(o.get('type')==kind for o in omitted)
+        if count:p['not_counted'].append({'kind':label,'count':count})
+    other_omitted=len(omitted)-sum(o.get('type') in ('threading','drilling','od_grooving') for o in omitted)
+    if other_omitted:p['not_counted'].append({'kind':'other operations','count':other_omitted})
+    unresolved_physical=[i for i in p.get('issues',[]) if i.get('severity') in
+                         ('refuse','blocked','owner_restriction') or i.get('process_unresolved') or i.get('process_review')]
+    physical_places={i.get('place_id') or f"issue_{i.get('id')}" for i in unresolved_physical}
+    if physical_places:p['not_counted'].append({'kind':'unresolved machining','count':len(physical_places)})
     from ..engine import _plain_verdict
     _plain_verdict(p)
     p['split_comparison']=propose(p,c,m,t,rates)

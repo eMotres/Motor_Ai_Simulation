@@ -22,6 +22,11 @@ def design_number(value,allow_zero=False):
     if not math.isfinite(answer) or answer < 0 or (answer == 0 and not allow_zero): raise ValueError(f'Invalid design dimension: {value}')
     return answer
 
+def exact_drill(tools, diameter):
+    """Return a declared drill only for an equal nominal diameter."""
+    return next((t for t in tools if t.get('kind')=='drill' and
+                 abs(float(t['diameter'])-diameter)<1e-6),None)
+
 def feature_cylinder(feature, faces):
     """Match a named hole/thread to one analytic STEP bore by face centre."""
     kind=str(feature.get('type',feature.get('kind',''))).lower()
@@ -89,7 +94,22 @@ def feature_cylinder(feature, faces):
                 if len(cones)==1:candidates.append(bore)
             return candidates[0] if len(candidates)==1 else None
         if not (isinstance(counterbore,dict) and counterbore.get('type')=='counterbore'):
-            return matches[0] if len(matches)==1 else None
+            if len(matches)==1:return matches[0]
+            if len(matches)>1:
+                # Intersecting pockets can split one analytic cylinder into
+                # several faces.  A common axis, radius and axial interval
+                # still identify one STEP hole, not several operations.
+                first=matches[0];axis=np.asarray(first['axis'],float);origin=np.asarray(first['axis_origin_mm'],float)
+                endpoints=lambda f: sorted(float(np.dot(np.asarray(f['axis_origin_mm'],float)+
+                                                 np.asarray(f['axis'],float)*z,axis))
+                                           for z in f['axial_range_mm'])
+                same=all(abs(float(f['radius_mm'])-float(first['radius_mm']))<.01 and
+                         abs(float(np.dot(np.asarray(f['axis'],float),axis)))>.99999 and
+                         np.linalg.norm(np.cross(np.asarray(f['axis_origin_mm'],float)-origin,axis))<.01 and
+                         np.allclose(endpoints(f),endpoints(first),atol=.01)
+                         for f in matches[1:])
+                if same:return dict(first,group_faces=[f['face'] for f in matches])
+            return None
         if matches:return None
         # A declared counterbore puts the smaller drill bore below its entry.
         # Require the STEP to contain the intervening larger coaxial cylinder;
@@ -132,7 +152,9 @@ def feature_cylinder(feature, faces):
             axial=float(np.dot(delta,axis));lo,hi=face['axial_range_mm']
             axial_gap=max(float(lo)-axial,axial-float(hi),0.)
             if offset<.1 and axial_gap<.5: candidates.append((offset+axial_gap,face))
-    return candidates[0][1] if len(candidates)==1 else None
+    if len(candidates)==1:
+        return candidates[0][1]
+    return None
 
 def thread_bore(feature, features, faces):
     """Use an explicitly linked design hole before a thread's wall point."""
@@ -222,11 +244,71 @@ def make_route(data,check,model,tri,rates):
         for d in check.get('selected_drilling',[]):
             if d['face'] in turned:continue
             f=next(f for f in model['faces'] if f['face']==d['face']);drill_volume+=f['area_mm2']*f['radius_mm']/2;drill_faces.add(d['face'])
+        # Identify additional STEP bores before splitting the removed volume
+        # between drilling and milling. A face is credited at most once.
+        fallback_holes={}
+        for feature in model.get('design_features',[]):
+            if str(feature.get('type',feature.get('kind',''))).lower() not in ('hole','solid.hole'):continue
+            bore=feature_cylinder(feature,model['faces'])
+            if not bore:continue
+            faces_owned=set(bore.get('group_faces',[bore['face']]))
+            if faces_owned & (drill_faces|turned|set(fallback_holes)):continue
+            diameter=2*float(bore['radius_mm'])
+            depth=abs(float(bore['axial_range_mm'][1])-float(bore['axial_range_mm'][0]))
+            declared_tool=exact_drill(tools.values(),diameter)
+            setups=[s for s in data['setups'] if abs(float(np.dot(s['direction'],bore['axis'])))>.995]
+            if not setups or depth<=0:continue
+            if not declared_tool:
+                # The matching diameter is an assumed planning tool; it is
+                # never represented as a checked or stocked cutter.
+                assumed_name=f'DRILL{diameter:g}_ASSUMED'
+                tools.setdefault(assumed_name,{'name':assumed_name,'kind':'drill','diameter':diameter})
+                declared_tool=tools[assumed_name]
+            surface_volume=min(math.pi*(diameter/2)**2*depth,
+                               sum(float(f['area_mm2'])*float(f['radius_mm'])/2 for f in model['faces'] if f['face'] in faces_owned))
+            fallback_holes[bore['face']]={'face':bore['face'],'diameter_mm':diameter,'depth_mm':depth,
+                                          'tool':declared_tool['name'],'setup':setups[0]['id'],
+                                          'group_faces':sorted(faces_owned),'volume_mm3':surface_volume,
+                                          'tool_assumed':not any(t.get('name')==declared_tool['name'] for t in check.get('process_tools',check['input']['cutters']))}
+            drill_volume+=surface_volume
+        # A stale design coordinate cannot veto a unique, otherwise unowned
+        # STEP bore.  Infer directly from geometry only when exactly one hole
+        # association is unresolved and exactly one cylinder group remains.
+        independent_unmatched=sum(i.get('kind')=='design_hole_unmatched' for i in data.get('not_checked',[]))
+        independent_candidates={}
+        if independent_unmatched==1:
+            excluded=drill_faces|turned|{f for h in fallback_holes.values() for f in h['group_faces']}
+            for f in model['faces']:
+                if f.get('type')!='Cylinder' or not f.get('internal') or f['face'] in excluded:continue
+                axis=np.asarray(f['axis'],float);origin=np.asarray(f['axis_origin_mm'],float)
+                mouth=origin+axis*float(f['axial_range_mm'][1])
+                synthetic={'type':'hole','position':mouth.tolist(),'direction':(-axis).tolist(),
+                           'diameter_mm':2*float(f['radius_mm'])}
+                bore=feature_cylinder(synthetic,model['faces'])
+                if not bore:continue
+                owned=set(bore.get('group_faces',[bore['face']]))
+                if owned & excluded:continue
+                independent_candidates[tuple(sorted(owned))]=bore
+            if len(independent_candidates)==1:
+                bore=next(iter(independent_candidates.values()))
+                diameter=2*float(bore['radius_mm']);depth=abs(float(np.diff(bore['axial_range_mm'])[0]))
+                setups=[s for s in data['setups'] if abs(float(np.dot(s['direction'],bore['axis'])))>.995]
+                if setups and depth>0:
+                    faces_owned=set(bore.get('group_faces',[bore['face']]))
+                    tool_name=f'DRILL{diameter:g}_ASSUMED'
+                    tools.setdefault(tool_name,{'name':tool_name,'kind':'drill','diameter':diameter})
+                    surface_volume=min(math.pi*(diameter/2)**2*depth,
+                                       sum(float(x['area_mm2'])*float(x['radius_mm'])/2 for x in model['faces'] if x['face'] in faces_owned))
+                    fallback_holes[bore['face']]={'face':bore['face'],'diameter_mm':diameter,'depth_mm':depth,
+                        'tool':tool_name,'setup':setups[0]['id'],'group_faces':sorted(faces_owned),
+                        'volume_mm3':surface_volume,'tool_assumed':True,'independent':True}
+                    drill_volume+=surface_volume
         removed=max(0,stock['volume_mm3']-model['volume_mm3']-check['remaining_material']['volume_mm3']);turn_volume=min(removed,stock['turning_removed_volume_mm3']+stock['boring_removed_volume_mm3'])
         drill_volume=min(drill_volume,max(0,removed-turn_volume));mill_volume=max(0,removed-turn_volume-drill_volume)
+        fallback_faces={face for hole in fallback_holes.values() for face in hole['group_faces']}
         effective=[]
         for r in data['regions']:
-            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned and int(f) not in tooth_faces)
+            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned and int(f) not in tooth_faces and int(f) not in fallback_faces)
             if area>.001:effective.append((r,area))
         milling=[(r,a) for r,a in effective if tools[r['cutter']].get('kind','endmill')=='endmill']
         finish_area=sum(a for r,a in milling);rest=min(mill_volume,finish_area*rates['roughing']['rest_skin_mm']);bulk=max(0,mill_volume-rest)
@@ -249,6 +331,8 @@ def make_route(data,check,model,tri,rates):
             basis.update({'clamp_min':clamp,'tool_change_min':rates['tool_change_min'],'rapid_min':cut*.15});op=add(kind,title,cut*1.15+clamp+rates['tool_change_min'],'machine',sid,r['cutter'],[r['id']],r['depth_mm'],basis,note,source='calculated')
             hotspots.append({'region':r['id'],'setup':sid,'cutter':r['cutter'],'minutes':interval(cut,rates),'operation':op['id'],'small_cutter':kind=='milling' and tool['diameter']<4})
         explicit_threads = []
+        credited_fallback_faces=set()
+        independent_credit_available=any(h.get('independent') for h in fallback_holes.values())
         for feature in model.get('design_features', []):
             kind = str(feature.get('type', feature.get('kind', ''))).lower()
             if kind not in ('solid.hole', 'solid.thread', 'hole', 'thread'):
@@ -278,6 +362,8 @@ def make_route(data,check,model,tri,rates):
                     row['minutes']=None;row['conditional_minutes']=None;row['time_source']='unestimated'
             else:
                 diameter = feature.get('diameter_mm', feature.get('diameter'))
+                if bore and bore['face'] in credited_fallback_faces:
+                    continue
                 # The matched bore may already be made by the checked drill,
                 # a finishing region, or the verified turning allocation.
                 # Annotate that operation instead of charging a second drill.
@@ -285,7 +371,7 @@ def make_route(data,check,model,tri,rates):
                 if bore:
                     for op in ops:
                         if not op['included'] or op['type'] not in ('drilling','milling','turning'):continue
-                        region_owned=(bore['face'] not in turned and
+                        region_owned=(bore['face'] not in turned and bore['face'] not in fallback_faces and
                                       any(bore['face'] in next((r['faces'] for r in data['regions'] if r['id']==rid), []) for rid in op['regions']))
                         if region_owned or (op['type']=='turning' and bore['face'] in turned):owners.append(op)
                 owners.sort(key=lambda op:('drilling','milling','turning').index(op['type']))
@@ -294,10 +380,40 @@ def make_route(data,check,model,tri,rates):
                     owner['source']='calculated geometry; dimensions from design'
                     owner['basis'].setdefault('design_holes',[]).append({'id':feature.get('id'),'bore_face':bore['face'],'diameter_mm':diameter,'depth_mm':depth})
                     continue
+                if bore and bore['face'] in fallback_holes:
+                    hole=fallback_holes.pop(bore['face']);tool=tools[hole['tool']]
+                    credited_fallback_faces.update(hole['group_faces'])
+                    rpm=min(rates['drilling']['rpm_cap'],1000*rates['drilling']['vc_m_min']/(math.pi*hole['diameter_mm']))
+                    feed=rpm*rates['drilling']['feed_mm_rev']
+                    cut=hole['depth_mm']/max(feed,1)*rates['drilling']['peck_factor']+rates['drilling']['position_min_per_hole']
+                    clamp=0 if hole['setup'] in used else clamp_time(hole['setup']);used.add(hole['setup'])
+                    add('drilling',f"Drill {hole['diameter_mm']:g} mm",cut*1.15+clamp+rates['tool_change_min'],
+                        'machine',setup=hole['setup'],tool=tool['name'],depth=hole['depth_mm'],
+                        regions=[r['id'] for r in data['regions'] if set(r['faces']) & set(hole['group_faces'])],
+                        basis={'bore_faces':hole['group_faces'],'holes':1,'allocated_removed_volume_mm3':hole['volume_mm3'],
+                               'feed_mm_min':feed,'cutting_min':cut},source='STEP geometry',
+                        note=('STEP cylinder diameter and axial depth used; matching drill assumed, shop availability unverified.'
+                              if hole['tool_assumed'] else 'STEP cylinder diameter and axial depth used; cutting data assumed.'))
+                    continue
+                if bore is None and independent_credit_available:
+                    independent_credit_available=False
+                    continue
                 row=add('drilling','Design hole, checked process unresolved' + suffix,0,
                         'machine',included=False,source='from design',
                         note='No unique STEP bore owned by a checked operation; no additional drill or time credited.')
                 row['minutes']=None;row['conditional_minutes']=None;row['time_source']='unestimated'
+        for hole in list(fallback_holes.values()):
+            if not hole.get('independent'):continue
+            rpm=min(rates['drilling']['rpm_cap'],1000*rates['drilling']['vc_m_min']/(math.pi*hole['diameter_mm']))
+            feed=rpm*rates['drilling']['feed_mm_rev']
+            cut=hole['depth_mm']/max(feed,1)*rates['drilling']['peck_factor']+rates['drilling']['position_min_per_hole']
+            clamp=0 if hole['setup'] in used else clamp_time(hole['setup']);used.add(hole['setup'])
+            add('drilling',f"Drill {hole['diameter_mm']:g} mm",cut*1.15+clamp+rates['tool_change_min'],
+                'machine',setup=hole['setup'],tool=hole['tool'],depth=hole['depth_mm'],
+                regions=[r['id'] for r in data['regions'] if set(r['faces']) & set(hole['group_faces'])],
+                basis={'bore_faces':hole['group_faces'],'holes':1,'allocated_removed_volume_mm3':hole['volume_mm3'],
+                       'feed_mm_min':feed,'cutting_min':cut},source='STEP geometry',
+                note='Unique unowned STEP cylinder; design association unverified. Matching drill assumed; shop availability unverified.')
         if not explicit_threads:
             add('threads','Thread callouts / gauges',0,included=False,note='No thread intent is inferred from hole diameters. Drawing required for count, pitch, class and depth.')
         # Tooth flanks and roots are intentionally outside the checked milling
@@ -348,6 +464,7 @@ def make_route(data,check,model,tri,rates):
             min(variants,key=lambda v:v['estimate']['minutes']['nominal']))
     chosen['selected']=True
     data['stock_variants']=variants;data['selected_stock_variant']=chosen['id'];data['stock']=dict(chosen['stock'],mass_kg=chosen['stock']['volume_mm3']*rates['density_kg_mm3']);data['estimate']=chosen['estimate'];data['route']=allroutes[chosen['id']]
+    data['process_tools']=list(tools.values())
     data['stock_choice']=('Predominantly coaxial geometry selects the turning route; full one-part time includes all setup handling.'
                           if predominantly_round and round_variants else
                           'Lower nominal total for ONE part, including all operations and setup handling; ranges overlap, shop confirmation required.')

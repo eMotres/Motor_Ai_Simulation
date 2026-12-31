@@ -84,11 +84,11 @@ def _plain_verdict(part: dict) -> None:
     if hard:
         n = places(hard)
         part["verdict"] = f"Cannot be made: {n} {'place' if n==1 else 'places'}"
-    elif part.get("gear_scope"):
-        part["verdict"] = "Gear: teeth are cut on a gear machine, not checked here"
     elif warnings:
         n = places(warnings)
         part["verdict"] = f"Look here: {n} {'place' if n==1 else 'places'}"
+    elif part.get("gear_scope"):
+        part["verdict"] = "Gear: teeth are cut on a gear machine, not checked here"
     elif small:
         names = {r.get("cutter") for r in small}
         diameters = [float(t["diameter"]) for t in part.get("process_tools", []) if t.get("name") in names]

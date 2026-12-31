@@ -28,7 +28,7 @@ def region_triangles(triangles,witnesses,check):
     """Homogeneous triangles stay coarse; mixed triangles split at witness cells."""
     lookup={(int(r['setup'][1:])-1,next(i for i,c in enumerate(check.get('process_tools',check['input']['cutters'])) if c['name']==r['cutter'])):f"region_{j+1}"
             for j,r in enumerate(check['strategy'])}
-    groups={v:[] for v in lookup.values()};names=list(groups)
+    groups={v:[] for v in lookup.values()};groups['part']=[];names=list(groups)
     labels=np.full(len(witnesses['setup']),-1,np.int16)
     for (setup,cutter),name in lookup.items():labels[(witnesses['setup']==setup)&(witnesses['cutter']==cutter)]=names.index(name)
     lengths=np.stack([np.linalg.norm(triangles[:,(i+1)%3]-triangles[:,i],axis=1) for i in range(3)],axis=1)
@@ -48,12 +48,17 @@ def region_triangles(triangles,witnesses,check):
     valid=counts>0;homogeneous=np.zeros(len(triangles),bool);homogeneous[valid]=changes[ends[valid]-1]==changes[starts[valid]]
     first=np.full(len(triangles),-1);first[valid]=labels[starts[valid]]
     for label,name in enumerate(names):groups[name].extend(triangles[homogeneous&(first==label)])
+    groups['part'].extend(triangles[homogeneous&(first<0)])
+    groups['part'].extend(triangles[~valid])
     for i in np.flatnonzero(valid&~homogeneous):
         cells=tiles(triangles[i]);assert len(cells)==counts[i]
         for cell,label in zip(cells,labels[starts[i]:ends[i]]):
             if label>=0:
                 groups[names[label]].append(cell[[0,1,2]])
                 if len(cell)==4:groups[names[label]].append(cell[[0,2,3]])
+            else:
+                groups['part'].append(cell[[0,1,2]])
+                if len(cell)==4:groups['part'].append(cell[[0,2,3]])
     return {name:np.asarray(v,dtype=np.float32).reshape(-1,3,3) for name,v in groups.items()}
 
 def residual_shell(points,max_cells=4500):
@@ -123,11 +128,9 @@ def export_mesh(model,triangles,check,witnesses,residual):
     review &= ~hard
     shell,pitch=residual_shell(residual[hard])
     review_shell,_=residual_shell(residual[review])
-    other_shell,_=residual_shell(residual[~hard&~review])
-    groups=[('part',triangles,[.63,.67,.7],{'role':'part'}),
+    groups=[('part',regions['part'],[.63,.67,.7],{'role':'part'}),
             ('remaining',shell,[.88,.12,.15],{'role':'remaining','display_cell_mm':pitch}),
-            ('remaining_review',review_shell,[.9,.55,.08],{'role':'remaining_review','display_cell_mm':pitch}),
-            ('remaining_unassigned',other_shell,[.55,.59,.63],{'role':'remaining_unassigned','display_cell_mm':pitch})]
+            ('remaining_review',review_shell,[.9,.55,.08],{'role':'remaining_review','display_cell_mm':pitch})]
     for j,row in enumerate(check['strategy']):
         name=f'region_{j+1}';tool=next(c for c in check.get('process_tools',check['input']['cutters']) if c['name']==row['cutter']);small=row.get('small_cutter',tool['diameter']<4 and tool.get('kind','endmill')=='endmill')
         groups.append((name,regions[name],[1,.49,.08] if small else [.12,.55,.69],{'role':'region','region_id':f'R{j+1}','setup':row['setup'],'cutter':row['cutter'],'small_cutter':small}))

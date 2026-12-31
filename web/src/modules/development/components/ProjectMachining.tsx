@@ -6,7 +6,7 @@ import { ModelCanvas, type ModelCanvasHandle } from '../../viewer3d';
 import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { machiningText } from '../machiningText';
-import { completedVersion, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst, type Interval, type MachiningIssue, type IssueGroup } from '../machiningLogic';
+import { completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, setupName, toolName, verdictInfo, visibleOperations, type Interval, type MachiningIssue, type IssueGroup } from '../machiningLogic';
 
 export interface MachiningPartSummary {
   id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
@@ -19,9 +19,11 @@ export interface MachiningPartRecord {
   id?: string; name?: string; verdict?: string;
   selected_stock_variant?: string; stock?: { axis?: number[] };
   estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
-  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; tool?: string; included?: boolean; required?: boolean; regions?: string[]; minutes?: Interval | null }>;
+  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; tool?: string; included?: boolean; required?: boolean; time_source?: string; regions?: string[]; minutes?: Interval | null }>;
   regions?: Array<{ id: string; mesh_node?: string; route_operations?: string[] }>;
   issues?: MachiningIssue[];
+  not_checked?: MachiningIssue[];
+  not_counted?: Array<{ kind: string; count: number; diameter_mm?: number }>;
   gear_scope?: { kind: string; tooth_count: number; scope: string };
 }
 type List = { models: MachiningModel[]; can_edit?: boolean };
@@ -30,14 +32,14 @@ const verdict = (raw: string | undefined, count: number, t: (key: string, vars?:
   if (info.kind === 'unchecked') return t('machining.couldNotCheck', { reason: plainReason(raw, t) });
   if (info.kind === 'error') return t('machining.cannot', { count: info.count });
   if (info.kind === 'neutral') return t('machining.gearNeutral');
-  if (info.tool) return t('machining.smallCutter', { tool: info.tool });
+  if (info.kind === 'small') return t('machining.smallCutter', { tool: info.tool ?? '' });
   if (info.kind === 'warning') return t('machining.lookHere', { count: info.count });
   if (info.kind === 'success') return t('machining.canBeMade');
   return t('machining.noResult');
 };
 const tone = (raw?: string): 'success'|'warning'|'error'|'default' => {
   const kind = verdictInfo({ verdict: raw }).kind;
-  return kind === 'unknown' || kind === 'unchecked' || kind === 'neutral' ? 'default' : kind;
+  return kind === 'unknown' || kind === 'unchecked' || kind === 'neutral' || kind === 'small' ? 'default' : kind;
 };
 const issueLabel = (group: IssueGroup, t: (key:string, vars?:Record<string,unknown>)=>string): string => {
   const vars = {count:group.count, diameter:group.diameter_mm};
@@ -46,8 +48,30 @@ const issueLabel = (group: IssueGroup, t: (key:string, vars?:Record<string,unkno
   if (group.feature_kind === 'planar_recess') return t('machining.planarRecess', vars);
   const first = group.issues[0];
   const kindLabels: Record<string,string> = { swept_residual:'remainingMaterial', sharp_concave_edge:'sharpInsideCorner', annular_process_review:'annularReview', turning_process_review:'turningReview' };
-  const label = first.feature ?? (kindLabels[first.kind] ? t(`machining.${kindLabels[first.kind]}`) : first.kind.replace(/_/g, ' '));
+  const label = first.feature ? plainName(first.feature, first.feature) : (kindLabels[first.kind] ? t(`machining.${kindLabels[first.kind]}`) : first.kind.replace(/_/g, ' '));
   return `${label}${group.count > 1 ? ` × ${group.count}` : ''}`;
+};
+const plainName = (value: string | undefined, fallback: string): string => (value || fallback).replace(/_/g, ' ');
+const omittedName = (kind:string,t:(key:string,vars?:Record<string,unknown>)=>string):string => {
+  const key:Record<string,string>={'gear teeth':'gearTeeth','unresolved machining':'unresolvedMachining','annular grooves':'annularGrooves','other operations':'otherOperations','threads':'threadsOmitted','holes':'holesOmitted'};
+  return key[kind] ? t(`machining.${key[kind]}`) : plainName(kind,kind);
+};
+const operationName = (op: { title: string; type?: string; tool?: string; setup?: string }, t:(key:string,vars?:Record<string,unknown>)=>string): string => {
+  const title = plainName(op.title, 'Machining operation').replace(/\bS(\d+)\b/gi, (_,n:string)=>`setup ${n}`);
+  const named:Record<string,string>={stock:'stockOperation',preparation:'preparationOperation',deburring:'deburringOperation',inspection:'inspectionOperation',countersink:'countersinkOperation',gear_cutting:'gearCuttingOperation',od_grooving:'groovingOperation'};
+  if (op.type && named[op.type]) return t(`machining.${named[op.type]}`);
+  if (op.type === 'threading') {
+    const size=title.match(/M\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?/i)?.[0];
+    const depth=title.match(/depth\s+([\d.]+)\s*mm/i)?.[1];
+    return size ? t(depth ? 'machining.threadDepthOperation' : 'machining.threadOperation',{size,depth}) : t('machining.threadProcessOperation');
+  }
+  if (op.type === 'drilling' && !op.tool) return t('machining.drillProcessOperation');
+  if (op.type === 'roughing') return `${t('machining.roughMilling')}, ${setupName(op.setup,t('machining.setup')).toLowerCase()}`;
+  if (op.type === 'milling') return `${t('machining.finishMilling')}, ${setupName(op.setup,t('machining.setup')).toLowerCase()}`;
+  const labels={drill:t('machining.drill'),endMill:t('machining.endMill'),turningTool:t('machining.turningTool')};
+  if (op.type === 'drilling' && op.tool) return toolName(op.tool,labels);
+  if (op.type === 'turning') return `${t('machining.turning')}, ${setupName(op.setup,t('machining.setup')).toLowerCase()}`;
+  return title.replace(/\b(?:TURN OD|BORING BAR|DRILL\d+(?:\.\d+)?|END MILL\d+(?:\.\d+)?)\b/gi, (match)=>toolName(match,labels));
 };
 const memory = (id: string) => `machining.${id}`;
 const plainReason = (raw: string | undefined, t: (key: string, vars?: Record<string, unknown>) => string, state?: string) => t(`machining.${machiningReasonKey(raw, state)}`);
@@ -90,14 +114,15 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const viewer = useRef<ModelCanvasHandle>(null);
-  const model = list?.models.find((m) => m.model_id === chosen.model) ?? list?.models[0];
+  const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? list?.models[0];
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
   const selectedParts = model?.parts.filter((p) => p.machined) ?? [];
   const candidateParts = model?.parts.filter((p) => !p.machined) ?? [];
   const editable = canEdit && list?.can_edit === true;
-  const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
   const finishedVersion = model && completedVersion(model);
+  const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
   const issueGroups = useMemo(() => groupMachiningIssues(visibleRecord?.issues ?? []), [visibleRecord]);
+  const displayedEstimate = estimateForDisplay(visibleRecord?.estimate);
   const highlight = useMemo(() => {
     const names = regionNames(visibleRecord?.route ?? [], selectedOp);
     const group = issueGroups.find((item) => item.key === selectedIssue);
@@ -110,7 +135,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
       setList(next);
       setError('');
       setChosen((old) => {
-        const m = next.models.find((x) => x.model_id === old.model) ?? next.models[0];
+        const m = newestFinishedModel(next.models, old.model) ?? next.models[0];
         const p = m?.parts.find((x) => x.id === old.part) ?? m?.parts.find((x) => x.machined) ?? m?.parts[0];
         return { model: m?.model_id ?? '', part: p?.id ?? '' };
       });
@@ -124,6 +149,12 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     setChosen(readView(memory(projectId), decode) ?? { model: '', part: '' });
     setShowCandidates(readView(`${memory(projectId)}.candidates`, (value) => typeof value === 'boolean' ? value : null) ?? false);
     void refresh();
+  }, [projectId]);
+  useEffect(() => {
+    const update = () => { if (!document.hidden) void refresh(); };
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    return () => { window.removeEventListener('focus', update); document.removeEventListener('visibilitychange', update); };
   }, [projectId]);
   useEffect(() => {
     if (!model || !['waiting', 'running'].includes(model.state)) return;
@@ -152,7 +183,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         const parsed = await makeGltfLoader().parseAsync(await response.arrayBuffer(), '');
         if (!live) return;
         setRecord(data);
-        setRecordKey(`${model.model_id}:${summary.id}:${model.result_sha256 ?? ''}`);
+        setRecordKey(`${model.model_id}:${finishedVersion}:${summary.id}:${model.result_sha256 ?? ''}`);
         setShownVersion(finishedVersion);
         setScene(adaptScene(parsed.scene));
       } catch (e) { if (live) { setScene(null); setError(String(e)); } }
@@ -195,15 +226,13 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         {(list?.models ?? []).map((m) => <MenuItem key={m.model_id} value={m.model_id}>{m.title} · v{m.version}</MenuItem>)}
       </Select>
       <Stack sx={{ maxHeight: { xs: 170, md: 650 }, overflowY: 'auto' }}>
-        {selectedParts.map((p) => <Stack key={p.id} direction="row" alignItems="center"
-          sx={{ borderLeft: p.id === summary?.id ? '3px solid var(--accent)' : '3px solid transparent' }}>
+        {selectedParts.map((p) => <Stack key={p.id} direction="row" alignItems="flex-start"
+          sx={{ borderLeft: p.id === summary?.id ? '3px solid var(--accent)' : '3px solid transparent', py: .5 }}>
           <Checkbox size="small" checked disabled={!editable || busy}
             onChange={(e) => void changeParts(p.id, { machined: e.target.checked })}
             inputProps={{ 'aria-label': `${t('machining.parts')}: ${p.name}` }} />
           <Button size="small" onClick={() => setChosen({ model: model!.model_id, part: p.id })}
-            sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{p.name}</Button>
-          {p.state === 'failed' ? <Chip size="small" color="warning" label={t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) })} /> : p.verdict && <Chip size="small" color={tone(p.verdict)} label={verdict(p.verdict, p.issue_count ?? 0, t)}
-            sx={{ maxWidth: 100, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }} />}
+            sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere', p: .5 }}><Stack alignItems="flex-start" sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{plainName(p.name,p.id)}</Typography><Typography color={p.state === 'failed' ? 'text.secondary' : tone(p.verdict) === 'success' ? 'success.main' : tone(p.verdict) === 'warning' ? 'warning.main' : tone(p.verdict) === 'error' ? 'error.main' : 'text.secondary'} sx={{ whiteSpace: 'normal', lineHeight: 1.25 }}>{p.state === 'failed' ? t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) }) : verdict(p.verdict, p.issue_count ?? 0, t)}</Typography></Stack></Button>
         </Stack>)}
         {candidateParts.length > 0 && <>
           <Button size="small" onClick={() => setShowCandidates((open) => !open)} sx={{ textTransform: 'none', justifyContent: 'flex-start' }}>
@@ -211,7 +240,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           </Button>
           {showCandidates && candidateParts.map((p) => <Stack key={p.id} direction="row" alignItems="center">
             <Checkbox size="small" checked={false} disabled={!editable || busy} onChange={(e) => void changeParts(p.id, { machined: e.target.checked })} inputProps={{ 'aria-label': `${t('machining.parts')}: ${p.name}` }} />
-            <Button size="small" onClick={() => setChosen({ model: model!.model_id, part: p.id })} sx={{ textTransform: 'none', justifyContent: 'flex-start', flex: 1 }}>{p.name}</Button>
+            <Button size="small" onClick={() => setChosen({ model: model!.model_id, part: p.id })} sx={{ textTransform: 'none', justifyContent: 'flex-start', flex: 1 }}>{plainName(p.name,p.id)}</Button>
           </Stack>)}
         </>}
       </Stack>
@@ -223,25 +252,25 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     </Paper>
     <Box sx={{ flex: 1, minWidth: 0 }}>
       {error && <Alert severity="error" onClose={() => setError('')}>{t('machining.unknownReason')}</Alert>}
-      {model && <Stack direction="row" spacing={1} alignItems="center" role="status">
+      {model && <Stack direction="row" spacing={1} alignItems="center" role="status" sx={{ mb: 2 }}>
         {['waiting', 'running'].includes(model.state) && <CircularProgress size={16} />}
         <Typography>{model.state === 'waiting' ? t('machining.waiting', { version: model.version }) : model.state === 'running' ? t('machining.beingChecked', { version: model.version }) : model.state === 'ready' ? t('machining.checked', { version: model.version }) : model.state === 'no_parts' ? t('machining.noParts') : t('machining.couldNotCheck', { reason: plainReason(model.reason ?? model.error, t, model.state) })}</Typography>
       </Stack>}
       {partLoading && <CircularProgress size={18} aria-label={t('machining.loading')} />}
       {summary?.state === 'failed' && <Alert severity="warning">{t('machining.couldNotCheck', { reason: plainReason(summary.error ?? summary.verdict, t) })}</Alert>}
       {visibleRecord && <>
-        {visibleRecord.estimate?.route_complete === false && <Alert severity="warning">{t('machining.routeIncomplete')}</Alert>}
+        {visibleRecord.not_counted && visibleRecord.not_counted.length > 0 && <Typography sx={{ my: .5 }}>{t('machining.notCounted')}: {visibleRecord.not_counted.map((item) => `${item.count} ${omittedName(item.kind,t)}`).join(', ')}</Typography>}
         {verdictInfo({verdict:visibleRecord.verdict}).kind === 'neutral' && issueGroups.some((group) => group.severity !== 'info' && group.severity !== 'note' && group.severity !== 'gear') && <Alert severity="warning">{t('machining.retainedIssues', { count: issueGroups.filter((group) => group.severity !== 'info' && group.severity !== 'note' && group.severity !== 'gear').reduce((n, group) => n + group.count, 0) })}</Alert>}
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-          <Typography variant="h6">{visibleRecord.name ?? summary?.name}</Typography>
+          <Typography variant="h6">{plainName(visibleRecord.name, summary?.name ?? '')}</Typography>
           <Chip color={tone(visibleRecord.verdict)} label={verdict(visibleRecord.verdict, visibleRecord.issues?.length ?? 0, t)} />
           {shownVersion !== model?.version && <Chip label={t('machining.resultVersion', { version: shownVersion })} />}
         </Stack>
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
-          <Typography>{visibleRecord.estimate?.without_teeth ? t('machining.timeWithoutTeeth') : t('machining.time')}: {worst(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_minutes : visibleRecord.estimate?.minutes)} min ({t('machining.assumed')})</Typography>
+          <Typography>{t('machining.about')} {displayedEstimate.minutes} {t('machining.minutesForOnePart')} ({t('machining.assumed')})</Typography>
           <Typography>{t('machining.setups')}: {visibleRecord.estimate?.setup_count ?? '—'}</Typography>
           <Typography>{t('machining.tools')}: {visibleRecord.estimate?.tool_count ?? '—'}</Typography>
-          {(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_cost : visibleRecord.estimate?.owner_cost?.total) && <Typography>{t('machining.cost')}{visibleRecord.estimate?.without_teeth ? ` (${t('machining.withoutTeeth')})` : ''}: {worst(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_cost : visibleRecord.estimate?.owner_cost?.total)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.assumed')})</Typography>}
+          {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'}</Typography>}
         </Stack>
         <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
           <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
@@ -249,16 +278,17 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             contextLostText={t('machining.noScene')} noViewText={t('machining.noScene')}
             onReady={(ready) => { if (ready) viewer.current?.view('iso'); }} />
         </Box>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: .5 }}><Typography>{t('machining.legend')}</Typography>{([['#a1abb3','partSurface'],['#1f8cb0','machinedRegion'],['#ff7d14','smallCutterRegion'],['#e01f26','problemRegion'],['#e68c14','reviewRegion']] as const).map(([color,key])=><Chip key={key} size="small" label={t(`machining.${key}`)} sx={{ borderLeft: `8px solid ${color}` }} />)}</Stack>
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.operations')}</Typography>
         <Box sx={{ overflowX: 'auto' }}><Table size="small">
           <TableHead><TableRow>
             <TableCell>{t('machining.operation')}</TableCell><TableCell>{t('machining.setups')}</TableCell>
             <TableCell>{t('machining.tools')}</TableCell><TableCell align="right">{t('machining.time')}</TableCell>
           </TableRow></TableHead>
-          <TableBody>{(visibleRecord.route ?? []).map((op) => <TableRow hover key={op.id} selected={selectedOp === op.id}
+          <TableBody>{visibleOperations(visibleRecord.route ?? []).map((op) => <TableRow hover key={op.id} selected={selectedOp === op.id}
             onClick={() => { setSelectedIssue(null); setSelectedOp(op.id === selectedOp ? null : op.id); }} sx={{ cursor: 'pointer', opacity: op.included === false && !op.required ? .6 : 1 }}>
-            <TableCell>{indexedDrillingTitle(op, visibleRecord.selected_stock_variant, visibleRecord.stock?.axis, t('machining.indexedDrilling'))}</TableCell><TableCell>{op.setup ?? '—'}</TableCell>
-            <TableCell>{op.tool ?? '—'}</TableCell><TableCell align="right">{/gear.?cutting/i.test(op.title) ? t('machining.unestimated') : op.minutes ? `${worst(op.minutes)} min` : t('machining.unestimated')}</TableCell>
+            <TableCell>{indexedDrillingTitle({ ...op, title: operationName(op,t) }, visibleRecord.selected_stock_variant, visibleRecord.stock?.axis, t('machining.indexedDrilling'))}</TableCell><TableCell>{setupName(op.setup,t('machining.setup'))}</TableCell>
+            <TableCell>{toolName(op.tool,{drill:t('machining.drill'),endMill:t('machining.endMill'),turningTool:t('machining.turningTool'),countersink:t('machining.countersink'),tap:t('machining.tap'),groovingBlade:t('machining.groovingBlade')})}</TableCell><TableCell align="right">{op.minutes ? `${operationMinutes(op.minutes)} min` : t('machining.unestimated')}</TableCell>
           </TableRow>)}</TableBody>
         </Table></Box>
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.problems')}</Typography>
@@ -268,8 +298,9 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           sx={{ justifyContent: 'flex-start', textTransform: 'none', textAlign: 'left' }}>
           {issueLabel(group,t)}
         </Button></Tooltip>)}{issueGroups.length > 12 && <Button size="small" onClick={() => setShowAllIssues((value)=>!value)}>{showAllIssues ? t('machining.less') : t('machining.more',{count:issueGroups.length-12})}</Button>}</Stack>
+        {visibleRecord.not_checked && visibleRecord.not_checked.length > 0 && <Box component="details" sx={{ color: 'text.secondary', mt: 1 }}><Box component="summary" sx={{ cursor: 'pointer' }}>{t('machining.notChecked')}</Box><Typography>{notCheckedGroups(visibleRecord.not_checked).map((group) => `${group.count} ${t(`machining.${group.key}`)}`).join(', ')}</Typography></Box>}
       </>}
       {!loading && !visibleRecord && !partLoading && <Typography>{t('machining.noResult')}</Typography>}
-    </Box>
+        </Box>
   </Box>;
 }

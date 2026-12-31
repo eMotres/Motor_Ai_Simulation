@@ -1,14 +1,40 @@
 export interface Interval { low?: number; nominal?: number; high?: number }
 export interface PartVerdict { verdict?: string; issue_count?: number }
 export function worst(v?: Interval | null): string { const n = v?.high ?? v?.nominal; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
-export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'error'|'unchecked'|'unknown'|'neutral'; count: number; tool?: string } {
+export function nominal(v?: Interval | null): string { const n = v?.nominal ?? v?.high ?? v?.low; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
+export function operationMinutes(v?: Interval | null): string { const n=v?.nominal ?? v?.high ?? v?.low; return typeof n === 'number' && n>0 && n<.05 ? '<0.1' : nominal(v); }
+export function estimateForDisplay(estimate?: {minutes?:Interval|null; estimated_operations_minutes?:Interval|null; owner_cost?:{total?:Interval|null}; estimated_operations_cost?:Interval|null; route_complete?:boolean; without_teeth?:boolean}) {
+  const partial = estimate?.route_complete === false || estimate?.without_teeth === true;
+  return {minutes: nominal(estimate?.minutes ?? estimate?.estimated_operations_minutes), cost: partial ? estimate?.estimated_operations_cost ?? estimate?.owner_cost?.total : estimate?.owner_cost?.total, partial};
+}
+export function visibleOperations<T extends {minutes?:Interval|null; included?:boolean; required?:boolean; time_source?:string; type?:string}>(route: ReadonlyArray<T>): T[] { return route.filter((op) => (op.time_source === 'unestimated' && (op.required || ['threading','drilling','gear_cutting','od_grooving'].includes(op.type ?? ''))) || (op.included !== false && (op.minutes?.nominal ?? op.minutes?.high ?? op.minutes?.low ?? 0) > 0)); }
+export function toolName(raw?: string, labels: {drill?:string; endMill?:string; turningTool?:string; countersink?:string; tap?:string; groovingBlade?:string} = {}): string {
+  if (!raw) return '—';
+  const size=raw.match(/(?:DRILL|END_MILL|MILL)[_ ]?(?:D)?(\d+(?:\.\d+)?)/i)?.[1];
+  const bullnose=raw.match(/^D(\d+(?:\.\d+)?)_R(\d+(?:\.\d+)?)_BULL$/i);
+  if (bullnose) return `${labels.endMill ?? 'End mill'} ${bullnose[1]} mm / R${bullnose[2]}`;
+  const diameter=raw.match(/^D(\d+(?:\.\d+)?)(?:\/R(\d+(?:\.\d+)?))?$/i);
+  if (diameter) return `${labels.endMill ?? 'End mill'} ${diameter[1]} mm${diameter[2] ? ` / R${diameter[2]}` : ''}`;
+  if (/DRILL/i.test(raw)) return size ? `${labels.drill ?? 'Drill'} ${size} mm` : labels.drill ?? 'Drill';
+  if (/END_MILL|MILL/i.test(raw)) return size ? `${labels.endMill ?? 'End mill'} ${size} mm` : labels.endMill ?? 'End mill';
+  if (/TURN_OD|BORING_BAR|TURNING/i.test(raw)) return labels.turningTool ?? 'Turning tool';
+  if (/^CSINK/i.test(raw)) return `${labels.countersink ?? 'Countersink'}${raw.match(/^CSINK(\d+)/i)?.[1] ? ` ${raw.match(/^CSINK(\d+)/i)?.[1]}°` : ''}`;
+  if (/^TAP[_ ]/i.test(raw)) return `${labels.tap ?? 'Tap'} ${raw.replace(/^TAP[_ ]/i,'').replace(/_/g,' ')}`;
+  if (/^OD_GROOVE_BLADE/i.test(raw)) return labels.groovingBlade ?? 'Grooving blade';
+  return raw.replace(/_/g,' ');
+}
+export function setupName(raw?:string, label='Setup'):string { const number=raw?.match(/^(?:S|T|SETUP[_ ]?)(\d+)$/i)?.[1]; return number ? `${label} ${number}` : raw?.replace(/_/g,' ') ?? '—'; }
+export function newestFinishedModel<T extends {model_id:string;version:number;display_version?:number;last_finished_version?:number;state:string}>(models:ReadonlyArray<T>, id:string):T|undefined {
+  return models.filter((m)=>m.model_id===id && completedVersion(m)!==undefined).sort((a,b)=>(completedVersion(b)??0)-(completedVersion(a)??0))[0] ?? models.find((m)=>m.model_id===id);
+}
+export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'error'|'unchecked'|'unknown'|'neutral'|'small'; count: number; tool?: string } {
   const raw = part.verdict ?? '';
   const statedCount = raw.match(/(\d+)\s+places?/i)?.[1];
   const count = statedCount === undefined ? part.issue_count ?? 0 : Number(statedCount);
   if (/^(could not be checked|calculation failed)/i.test(raw)) return {kind:'unchecked',count:0};
   if (/^gear: teeth are cut on a gear machine/i.test(raw)) return {kind:'neutral',count:0};
   if (/^(not|cannot)/i.test(raw)) return {kind:'error',count};
-  if (/^needs/i.test(raw)) return {kind:'warning',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
+  if (/^needs/i.test(raw)) return {kind:'small',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
   if (/^(check|look|gear-cutting process review)/i.test(raw) || count) return {kind:'warning',count};
   if (/^(ready|can be made)/i.test(raw)) return {kind:'success',count:0};
   return {kind:'unknown',count};
@@ -18,6 +44,15 @@ export interface MachiningIssue {
   feature_kind?: string; diameter_mm?: number; closed_ends?: boolean;
   point_mm?: [number,number,number]; feature?: string; location?: string;
   explanation?: string; reason?: string; diagnosis?: string;
+}
+export function notCheckedGroups(issues:ReadonlyArray<MachiningIssue>):Array<{key:string;count:number}> {
+  const counts=new Map<string,number>();
+  for(const item of issues){
+    const reason=(item.reason ?? '').toLowerCase();
+    const key=item.kind==='design_hole_unmatched'?'notCheckedHole':item.kind==='thread_process_unresolved'?'notCheckedThread':reason.includes('reporting floor')?'notCheckedSmall':reason.includes('sample')?'notCheckedSample':'notCheckedGeometry';
+    counts.set(key,(counts.get(key)??0)+1);
+  }
+  return [...counts].map(([key,count])=>({key,count}));
 }
 export interface IssueGroup { key: string; issues: MachiningIssue[]; count: number; severity: string; feature_kind?: string; diameter_mm?: number; closed_ends?: boolean; point_mm?: [number,number,number] }
 export function groupMachiningIssues(issues: ReadonlyArray<MachiningIssue>): IssueGroup[] {
@@ -40,12 +75,13 @@ export function groupMachiningIssues(issues: ReadonlyArray<MachiningIssue>): Iss
     return rank(a.severity)-rank(b.severity) || a.issues[0].id-b.issues[0].id;
   });
 }
-export function aggregateMachiningVerdicts(parts: ReadonlyArray<PartVerdict>): { verdict: 'cannot'|'warning'|'neutral'|'unchecked'|'can'; issues: number } {
+export function aggregateMachiningVerdicts(parts: ReadonlyArray<PartVerdict>): { verdict: 'cannot'|'warning'|'neutral'|'small'|'unchecked'|'can'; issues: number } {
   const info = parts.map(verdictInfo);
   const issues = info.reduce((sum, item) => sum + (item.kind === 'warning' || item.kind === 'error' ? Math.max(1, item.count) : 0), 0);
   if (info.some((item) => item.kind === 'error')) return {verdict:'cannot',issues};
   if (info.some((item) => item.kind === 'warning' || item.kind === 'unknown')) return {verdict:'warning',issues};
   if (info.some((item) => item.kind === 'unchecked')) return {verdict:'unchecked',issues};
+  if (info.some((item) => item.kind === 'small')) return {verdict:'small',issues};
   if (info.some((item) => item.kind === 'neutral')) return {verdict:'neutral',issues};
   return {verdict:'can',issues};
 }

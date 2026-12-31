@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
-import { Box3, Group, type Mesh, type Object3D } from 'three';
+import { Box3, Group, MeshBasicMaterial, type Mesh, type Object3D } from 'three';
 import { makeGltfLoader, type ObjectSceneAdapter, type PartGroup } from '../../viewer3d';
 import { ModelCanvas, type ModelCanvasHandle } from '../../viewer3d';
 import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { machiningText } from '../machiningText';
-import { completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, setupName, toolName, verdictInfo, visibleOperations, type Interval, type MachiningIssue, type IssueGroup } from '../machiningLogic';
+import { combineAdjacentOperations, completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, sceneLegendItems, setupName, toggleOperationSelection, toolName, verdictInfo, visibleOperations, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
 export interface MachiningPartSummary {
   id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
@@ -19,7 +19,7 @@ export interface MachiningPartRecord {
   id?: string; name?: string; verdict?: string;
   selected_stock_variant?: string; stock?: { axis?: number[] };
   estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
-  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; tool?: string; included?: boolean; required?: boolean; time_source?: string; regions?: string[]; minutes?: Interval | null }>;
+  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; depth_mm?:number|null; tool?: string; included?: boolean; required?: boolean; time_source?: string; basis?:{holes?:number; width_mm?:number; depth_mm?:number}; regions?: string[]; minutes?: Interval | null }>;
   regions?: Array<{ id: string; mesh_node?: string; route_operations?: string[] }>;
   issues?: MachiningIssue[];
   not_checked?: MachiningIssue[];
@@ -56,9 +56,16 @@ const omittedName = (kind:string,t:(key:string,vars?:Record<string,unknown>)=>st
   const key:Record<string,string>={'gear teeth':'gearTeeth','unresolved machining':'unresolvedMachining','annular grooves':'annularGrooves','other operations':'otherOperations','threads':'threadsOmitted','holes':'holesOmitted'};
   return key[kind] ? t(`machining.${key[kind]}`) : plainName(kind,kind);
 };
-const operationName = (op: { title: string; type?: string; tool?: string; setup?: string }, t:(key:string,vars?:Record<string,unknown>)=>string): string => {
+const operationName = (op: { title: string; type?: string; tool?: string; setup?: string; basis?: {width_mm?:number; depth_mm?:number} }, t:(key:string,vars?:Record<string,unknown>)=>string): string => {
   const title = plainName(op.title, 'Machining operation').replace(/\bS(\d+)\b/gi, (_,n:string)=>`setup ${n}`);
-  const named:Record<string,string>={stock:'stockOperation',preparation:'preparationOperation',deburring:'deburringOperation',inspection:'inspectionOperation',countersink:'countersinkOperation',gear_cutting:'gearCuttingOperation',od_grooving:'groovingOperation'};
+  if (op.type === 'od_grooving' || op.type === 'id_grooving') {
+    const internal=op.type === 'id_grooving';
+    const width=op.basis?.width_mm; const depth=op.basis?.depth_mm;
+    return typeof width === 'number' && typeof depth === 'number'
+      ? t(internal ? 'machining.internalGroovingDimensions' : 'machining.externalGroovingDimensions',{width,depth})
+      : t(internal ? 'machining.internalGroovingOperation' : 'machining.groovingOperation');
+  }
+  const named:Record<string,string>={stock:'stockOperation',preparation:'preparationOperation',deburring:'deburringOperation',inspection:'inspectionOperation',countersink:'countersinkOperation',gear_cutting:'gearCuttingOperation'};
   if (op.type && named[op.type]) return t(`machining.${named[op.type]}`);
   if (op.type === 'threading') {
     const size=title.match(/M\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?/i)?.[0];
@@ -86,13 +93,17 @@ function adaptScene(root: Object3D): ObjectSceneAdapter {
   root.scale.setScalar(1000); // machining GLB metres, shared viewer millimetres
   root.traverse((node) => {
     const mesh = node as Mesh;
-    if (mesh.isMesh && node.userData?.role === 'region' && node.userData.region_id)
-      node.name = `region:${node.userData.region_id}`;
+    if (!mesh.isMesh) return;
+    if (node.userData?.role === 'edge_source') {
+      mesh.material = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+      mesh.layers.set(1); // source surface supplies outlines but is neither drawn nor picked
+    } else node.userData.ownEdges = true;
+    if (node.userData?.role === 'region' && node.userData.region_id) node.name = `region:${node.userData.region_id}`;
   });
   const model = new Group();
   model.name = 'Machining';
   model.add(root);
-  const groups: PartGroup[] = root.children.map((child) => ({ name: child.name, family: 'machining', explode: 0, colour: '#64748b' }));
+  const groups: PartGroup[] = root.children.filter((child) => child.userData?.role !== 'edge_source').map((child) => ({ name: child.name, family: 'machining', explode: 0, colour: '#64748b' }));
   const box = new Box3().setFromObject(model);
   return { root: model, groups, box: { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] } };
 }
@@ -122,6 +133,16 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const finishedVersion = model && completedVersion(model);
   const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
   const issueGroups = useMemo(() => groupMachiningIssues(visibleRecord?.issues ?? []), [visibleRecord]);
+  const sceneLegend = useMemo(() => {
+    const items: SceneColour[]=[];
+    scene?.root.traverse((node) => {
+      const mesh=node as Mesh;
+      const material=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
+      const color=(material as {color?:{getHexString?:()=>string}}|undefined)?.color?.getHexString?.();
+      if(mesh.isMesh && color) items.push({role:String(node.userData?.role??''),color:`#${color}`,smallCutter:node.userData?.small_cutter===true,severity:node.userData?.severity});
+    });
+    return sceneLegendItems(items);
+  },[scene]);
   const displayedEstimate = estimateForDisplay(visibleRecord?.estimate);
   const highlight = useMemo(() => {
     const names = regionNames(visibleRecord?.route ?? [], selectedOp);
@@ -278,20 +299,20 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             contextLostText={t('machining.noScene')} noViewText={t('machining.noScene')}
             onReady={(ready) => { if (ready) viewer.current?.view('iso'); }} />
         </Box>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: .5 }}><Typography>{t('machining.legend')}</Typography>{([['#a1abb3','partSurface'],['#1f8cb0','machinedRegion'],['#ff7d14','smallCutterRegion'],['#e01f26','problemRegion'],['#e68c14','reviewRegion']] as const).map(([color,key])=><Chip key={key} size="small" label={t(`machining.${key}`)} sx={{ borderLeft: `8px solid ${color}` }} />)}</Stack>
+        {sceneLegend.length > 0 && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: .5 }}><Typography>{t('machining.legend')}</Typography>{sceneLegend.map(({color,key})=><Chip key={`${key}:${color}`} size="small" label={t(`machining.${key}`)} sx={{ borderLeft: `8px solid ${color}` }} />)}</Stack>}
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.operations')}</Typography>
         <Box sx={{ overflowX: 'auto' }}><Table size="small">
           <TableHead><TableRow>
             <TableCell>{t('machining.operation')}</TableCell><TableCell>{t('machining.setups')}</TableCell>
             <TableCell>{t('machining.tools')}</TableCell><TableCell align="right">{t('machining.time')}</TableCell>
           </TableRow></TableHead>
-          <TableBody>{visibleOperations(visibleRecord.route ?? []).map((op) => <TableRow hover key={op.id} selected={selectedOp === op.id}
-            onClick={() => { setSelectedIssue(null); setSelectedOp(op.id === selectedOp ? null : op.id); }} sx={{ cursor: 'pointer', opacity: op.included === false && !op.required ? .6 : 1 }}>
-            <TableCell>{indexedDrillingTitle({ ...op, title: operationName(op,t) }, visibleRecord.selected_stock_variant, visibleRecord.stock?.axis, t('machining.indexedDrilling'))}</TableCell><TableCell>{setupName(op.setup,t('machining.setup'))}</TableCell>
-            <TableCell>{toolName(op.tool,{drill:t('machining.drill'),endMill:t('machining.endMill'),turningTool:t('machining.turningTool'),countersink:t('machining.countersink'),tap:t('machining.tap'),groovingBlade:t('machining.groovingBlade')})}</TableCell><TableCell align="right">{op.minutes ? `${operationMinutes(op.minutes)} min` : t('machining.unestimated')}</TableCell>
+          <TableBody>{combineAdjacentOperations(visibleOperations(visibleRecord.route ?? [])).map((op) => <TableRow hover key={op.id} selected={(selectedOp ?? '').split(',').some((id) => op.sourceIds?.includes(id))}
+            onClick={() => { setSelectedIssue(null); setSelectedOp(toggleOperationSelection(selectedOp,op.sourceIds)); }} sx={{ cursor: 'pointer', opacity: op.included === false && !op.required ? .6 : 1 }}>
+            <TableCell>{indexedDrillingTitle({ ...op, title: operationName(op,t) + (op.holeCount > 1 ? `, ${t('machining.holesCount',{count:op.holeCount})}` : '') }, visibleRecord.selected_stock_variant, visibleRecord.stock?.axis, t('machining.indexedDrilling'))}</TableCell><TableCell>{setupName(op.setup,t('machining.setup'))}</TableCell>
+            <TableCell>{toolName(op.tool,{drill:t('machining.drill'),endMill:t('machining.endMill'),turningTool:t('machining.turningTool'),countersink:t('machining.countersink'),tap:t('machining.tap'),groovingBlade:t('machining.groovingBlade'),internalGroovingTool:t('machining.internalGroovingTool'),externalGroovingTool:t('machining.externalGroovingTool')})}</TableCell><TableCell align="right">{op.minutes ? `${operationMinutes(op.minutes)} min` : t('machining.unestimated')}</TableCell>
           </TableRow>)}</TableBody>
         </Table></Box>
-        <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.problems')}</Typography>
+        {issueGroups.length > 0 && <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.problems')}</Typography>}
         <Stack>{(showAllIssues ? issueGroups : issueGroups.slice(0,12)).map((group) => <Tooltip key={group.key} title={group.issues.map((issue) => issue.explanation ?? issue.reason ?? issue.diagnosis).filter(Boolean).filter((value,index,all) => all.indexOf(value) === index).join(' · ')}><Button size="small"
           onClick={() => { setSelectedIssue(group.key); setSelectedOp(null); if (group.point_mm) viewer.current?.focus(group.point_mm, Math.max(2, Math.max(...group.point_mm.map(Math.abs)) * .18)); }}
           color={['refuse','blocked','owner_restriction'].includes(group.severity) ? 'error' : 'inherit'}

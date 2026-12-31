@@ -128,7 +128,10 @@ def export_mesh(model,triangles,check,witnesses,residual):
     review &= ~hard
     shell,pitch=residual_shell(residual[hard])
     review_shell,_=residual_shell(residual[review])
-    groups=[('part',regions['part'],[.63,.67,.7],{'role':'part'}),
+    # Keep one unpartitioned source mesh for geometric outlines.  The visible
+    # colour patches can have T-junctions at witness-cell boundaries.
+    groups=[('edge_source',triangles,[.63,.67,.7],{'role':'edge_source'}),
+            ('part',regions['part'],[.63,.67,.7],{'role':'part'}),
             ('remaining',shell,[.88,.12,.15],{'role':'remaining','display_cell_mm':pitch}),
             ('remaining_review',review_shell,[.9,.55,.08],{'role':'remaining_review','display_cell_mm':pitch})]
     for j,row in enumerate(check['strategy']):
@@ -137,7 +140,7 @@ def export_mesh(model,triangles,check,witnesses,residual):
     for issue in check['issues']:
         color=([.88,.12,.15] if issue.get('severity') in ('refuse','blocked','owner_restriction') else
                [.9,.55,.08] if issue.get('severity') not in ('info','note') else [.55,.59,.63])
-        groups.append((f"issue_{issue['id']}",marker(issue['point_mm']),color,{'role':'issue_marker','issue':issue['id'],'not_material':True}))
+        groups.append((f"issue_{issue['id']}",marker(issue['point_mm']),color,{'role':'issue_marker','issue':issue['id'],'severity':issue.get('severity'),'not_material':True}))
     raw,nodes=glb(groups)
     assert len(raw)<=3_000_000,f'GLB too large: {len(raw)} bytes'
     return raw,nodes,pitch

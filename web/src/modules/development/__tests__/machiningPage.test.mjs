@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { machiningText } from '../machiningText.ts';
-import { aggregateMachiningVerdicts, completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, setupName, toolName, verdictInfo, visibleOperations, worst } from '../machiningLogic.ts';
+import { aggregateMachiningVerdicts, combineAdjacentOperations, completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, sceneLegendItems, setupName, toggleOperationSelection, toolName, verdictInfo, visibleOperations, worst } from '../machiningLogic.ts';
+import { BufferGeometry, EdgesGeometry, Float32BufferAttribute } from 'three';
 import { startMachiningVerdictPoll } from '../machiningVerdictPoll.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/development.json',import.meta.url),'utf8')).machining;
@@ -14,6 +15,10 @@ test('machining text covers all four languages and interpolates a version',()=>{
   assert.match(zh.beingChecked,/\{version\}/);
   assert.match(machiningText('sl-SI','beingChecked',{version:38},fallback),/različica 38/);
   assert.match(machiningText('ru-RU','beingChecked',{version:38},fallback),/версия 38/);
+  assert.equal(machiningText('sl-SI','legend',undefined,fallback),'Barve');
+  assert.equal(machiningText('ru-RU','legend',undefined,fallback),'Цвета');
+  assert.equal(machiningText('sl-SI','internalGroovingDimensions',{width:1.2,depth:.8},fallback),'Notranji obodni utor, širina 1.2 mm × globina 0.8 mm');
+  assert.equal(machiningText('ru-RU','internalGroovingDimensions',{width:1.2,depth:.8},fallback),'Внутренняя кольцевая канавка, ширина 1.2 мм × глубина 0.8 мм');
   for (const key of Object.keys(en)) assert.ok(zh[key],`zh-CN missing ${key}`);
 });
 
@@ -175,12 +180,15 @@ test('nominal partial estimate and plain tool names',()=>{
   assert.equal(toolName('CSINK90'),'Countersink 90°');
   assert.equal(toolName('TAP_M2'),'Tap M2');
   assert.equal(toolName('OD_GROOVE_BLADE_W0.6_REACH16_HOLDER_D12'),'Grooving blade');
+  assert.equal(toolName('INTERNAL_GROOVE_W_MATCH',{internalGroovingTool:'内槽刀'}),'内槽刀');
+  assert.equal(toolName('EXTERNAL_GROOVE_W_MATCH'),'External grooving tool');
   assert.equal(toolName('TURN_OD'),'Turning tool');
   assert.equal(toolName('BORING_BAR'),'Turning tool');
   assert.equal(setupName('S1'),'Setup 1');
   assert.equal(setupName('T1'),'Setup 1');
   assert.deepEqual(visibleOperations([{minutes:{nominal:0}},{minutes:{nominal:2.5}},{included:false,minutes:{nominal:3}}]).map((op)=>op.minutes.nominal),[2.5]);
   assert.deepEqual(visibleOperations([{included:false,type:'threading',time_source:'unestimated',minutes:null},{included:false,type:'turning',minutes:{nominal:0}},{required:true,included:false,type:'gear_cutting',time_source:'unestimated',minutes:null}]).map((op)=>op.type),['threading','gear_cutting']);
+  assert.deepEqual(visibleOperations([{included:false,type:'id_grooving',time_source:'unestimated',minutes:null}]).map((op)=>op.type),['id_grooving']);
   assert.equal(operationMinutes({nominal:.03,high:.08}),'<0.1');
   assert.deepEqual(notCheckedGroups([{id:1,kind:'design_hole_unmatched'},{id:2,kind:'design_hole_unmatched'},{id:3,kind:'thread_process_unresolved'},{id:4,kind:'swept_residual',reason:'Below the declared 1 mm3 component reporting floor;'}]),[{key:'notCheckedHole',count:2},{key:'notCheckedThread',count:1},{key:'notCheckedSmall',count:1}]);
 });
@@ -192,4 +200,36 @@ test('newest finished version is selected when the catalogue refreshes',()=>{
   assert.match(page,/window\.addEventListener\('focus', update\)/);
   assert.match(page,/document\.addEventListener\('visibilitychange', update\)/);
   assert.match(page,/recordKey === `\$\{model\?\.model_id\}:\$\{finishedVersion\}/);
+});
+
+test('only equal adjacent operations merge, retaining intervals, holes, IDs and region links',()=>{
+  const first={id:'O1',type:'drilling',title:'Drill 5.2 mm',setup:'S1',tool:'DRILL5.2',depth_mm:8,side_up:[0,0,1],included:true,time_source:'assumed',basis:{holes:2},regions:['R1'],minutes:{low:.4,nominal:.6,high:1}};
+  const second={...first,id:'O2',basis:{holes:4},regions:['R2'],minutes:{low:.8,nominal:1.2,high:2}};
+  const other={...first,id:'O3',tool:'DRILL5.3',regions:['R3']};
+  const rows=combineAdjacentOperations([first,second,other]);
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows[0].sourceIds,['O1','O2']);
+  assert.deepEqual(rows[0].regions,['R1','R2']);
+  for(const [key,value] of Object.entries({low:1.2,nominal:1.8,high:3})) assert.ok(Math.abs(rows[0].minutes[key]-value)<1e-10,key);
+  assert.equal(rows[0].holeCount,6);
+  assert.deepEqual([...regionNames([first,second],toggleOperationSelection(null,rows[0].sourceIds))],['region:R1','region:R2']);
+  assert.equal(toggleOperationSelection('O1,O2',rows[0].sourceIds),null);
+  for(const changed of [{depth_mm:9},{side_up:[1,0,0]},{included:false},{time_source:'measured'},{type:'milling'},{setup:'S2'},{title:'Drill 5.3 mm'}])
+    assert.equal(combineAdjacentOperations([first,{...second,...changed}]).length,2,JSON.stringify(changed));
+  assert.equal(combineAdjacentOperations([{...first,basis:{holes:1,width_mm:1.04}},{...second,basis:{holes:1,width_mm:1.05}}]).length,2,'distinct measured widths do not merge despite rounded titles');
+  assert.equal(combineAdjacentOperations([first,other,second]).length,3,'nonadjacent equal rows remain distinct');
+});
+
+test('legend follows actual scene roles and original surface outlines omit colour seams',()=>{
+  assert.deepEqual(sceneLegendItems([{role:'edge_source',color:'#ffffff'},{role:'region',color:'#1f8cb0'},{role:'region',color:'#ff7d14',smallCutter:true},{role:'remaining_review',color:'#e68c14'}]),[
+    {key:'machinedRegion',color:'#1f8cb0'},{key:'smallCutterRegion',color:'#ff7d14'},{key:'reviewRegion',color:'#e68c14'}]);
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,1,1,0,0,1,0],3));
+  geometry.setIndex([0,1,2,0,2,3]);
+  assert.equal(new EdgesGeometry(geometry,25).getAttribute('position').count/2,4,'shared coplanar diagonal is not a part edge');
+  const mesh=readFileSync(new URL('../../../../../src/motor_ai_sim/machining/planner/mesh_export.py',import.meta.url),'utf8');
+  assert.match(mesh,/\('edge_source',triangles,/);
+  const page=readFileSync(new URL('../components/ProjectMachining.tsx',import.meta.url),'utf8');
+  assert.match(page,/mesh\.layers\.set\(1\)/);
+  assert.match(page,/node\.userData\.ownEdges = true/);
 });

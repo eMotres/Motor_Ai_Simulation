@@ -216,6 +216,7 @@ def make_route(data,check,model,tri,rates):
     except ImportError:from planning import interval,mill_time
     tools={t['name']:t for t in check.get('process_tools',check['input']['cutters'])};variants=[];allroutes={}
     tooth_faces=set((data.get('gear_scope') or {}).get('face_ids',[]))
+    groove_faces={g['face_id'] for g in data.get('annular_groove_reviews', [])}
     for stock in stock_options(data,check,model,tri,rates):
         ops=[];setup_ids=[];tool_ids=set();hotspots=[];turned=set(stock['turned_faces']);round_stock=stock['id']=='round_turn_mill';index_clamped=False
         def clamp_time(sid):
@@ -231,7 +232,7 @@ def make_route(data,check,model,tri,rates):
             o={'id':f'O{len(ops)+1:02d}','sequence':len(ops)+1,'type':kind,'title':title,'source':source,'included':included,'setup':setup,'side_up':next((s['direction'] for s in data['setups'] if s['id']==setup),None),'clamping':'Assumed jaws/support; fixture to confirm' if setup else None,'tool':tool,'regions':regions or [],'depth_mm':depth,'minutes':interval(minutes if included else 0,rates),'conditional_minutes':interval(minutes,rates) if not included else None,'time_source':'assumed','check_result':'geometry screening; process not released','note':note,'basis':basis or {},'rate_class':rate};ops.append(o);return o
         add('stock','Saw one '+stock['form'],rates['stock_saw_min'],basis={'stock':stock})
         add('preparation','Prepare program, tools and first-part sheet',rates['preparation_min'],note='Full preparation charged once to this one part; no batches.')
-        turn_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in turned)
+        turn_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in turned and f['face'] not in groove_faces)
         if round_stock:
             finish_rate=min(rates['turning']['finish_area_mm2_min'],math.pi*stock['diameter_mm']/2*rates['turning']['rpm_cap']*rates['turning']['finish_feed_mm_rev'])
             turning=stock['turning_removed_volume_mm3']/rates['turning']['rough_mrr_mm3_min']+stock['boring_removed_volume_mm3']/rates['turning']['bore_mrr_mm3_min']+turn_area/finish_rate
@@ -305,10 +306,14 @@ def make_route(data,check,model,tri,rates):
                     drill_volume+=surface_volume
         removed=max(0,stock['volume_mm3']-model['volume_mm3']-check['remaining_material']['volume_mm3']);turn_volume=min(removed,stock['turning_removed_volume_mm3']+stock['boring_removed_volume_mm3'])
         drill_volume=min(drill_volume,max(0,removed-turn_volume));mill_volume=max(0,removed-turn_volume-drill_volume)
+        groove_volumes=[math.pi*abs(g['entry_radius_mm']**2-g['floor_radius_mm']**2)*g['width_mm']
+                        for g in data.get('annular_groove_reviews', [])]
+        groove_budget=min(mill_volume,sum(groove_volumes))
+        mill_volume-=groove_budget
         fallback_faces={face for hole in fallback_holes.values() for face in hole['group_faces']}
         effective=[]
         for r in data['regions']:
-            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned and int(f) not in tooth_faces and int(f) not in fallback_faces)
+            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned and int(f) not in tooth_faces and int(f) not in fallback_faces and int(f) not in groove_faces)
             if area>.001:effective.append((r,area))
         milling=[(r,a) for r,a in effective if tools[r['cutter']].get('kind','endmill')=='endmill']
         finish_area=sum(a for r,a in milling);rest=min(mill_volume,finish_area*rates['roughing']['rest_skin_mm']);bulk=max(0,mill_volume-rest)
@@ -438,6 +443,32 @@ def make_route(data,check,model,tri,rates):
             row['basis']=proof
             tool_ids.add(proof['tool'])
             if round_stock and 'T1' not in setup_ids:setup_ids.append('T1')
+        for groove,geometric_volume in zip(data.get('annular_groove_reviews', []),groove_volumes):
+            internal = bool(groove.get('internal'))
+            width = float(groove['width_mm']); depth = float(groove['depth_mm'])
+            tool = groove.get('tool') or ('INTERNAL_GROOVE_W_MATCH' if internal else 'EXTERNAL_GROOVE_W_MATCH')
+            if tool not in tools:
+                tools[tool]={'name':tool,'kind':'grooving','width_mm':width,'source':'assumed matching grooving insert'}
+            allocated=groove_budget*geometric_volume/max(sum(groove_volumes),1e-12)
+            finish_area=2*math.pi*groove['floor_radius_mm']*width
+            mrr=(rates['turning']['bore_mrr_mm3_min'] if internal else rates['turning']['rough_mrr_mm3_min'])
+            finish_rate=rates['turning']['finish_area_mm2_min']
+            cutting=allocated/mrr+finish_area/finish_rate
+            setup='T1'
+            clamp=0 if round_stock else rates['clamp_min_per_setup']
+            if setup:used.add(setup)
+            basis=dict(groove,geometric_volume_mm3=geometric_volume,
+                       allocated_removed_volume_mm3=allocated,
+                       cutting_min=cutting,mrr_mm3_min=mrr,finish_area_mm2=finish_area,
+                       finish_area_mm2_min=finish_rate,clamp_min=clamp,
+                       tool_change_min=rates['tool_change_min'])
+            row = add('id_grooving' if internal else 'od_grooving',
+                      ('Internal' if internal else 'External') + f' grooving {width:g} mm wide x {depth:g} mm deep',
+                      cutting*1.15+clamp+rates['tool_change_min'], 'machine', setup, tool,
+                      [r['id'] for r in data['regions'] if groove['face_id'] in r['faces']],
+                      depth, basis=basis,
+                      source='STEP geometry; assumed grooving rate',
+                      note=('Measured full-ring relief; insert width, reach, engagement and cutting data require shop confirmation.'))
         tooth_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in tooth_faces)
         add('deburring','Deburr and clean',rates['deburr']['fixed_min']+max(0,model['area_mm2']-tooth_area)/1000*rates['deburr']['min_per_1000_mm2'])
         masks=[{'face':f['face'],'reason':'Confirm fitted-bore mask from drawing'} for f in model['faces'] if f['type']=='Cylinder' and f.get('internal')][:3]
@@ -458,7 +489,7 @@ def make_route(data,check,model,tri,rates):
         variant={'id':stock['id'],'stock':stock,'estimate':estimate,'route':ops,'selected':False};variants.append(variant);allroutes[stock['id']]=ops
     # A predominantly coaxial part belongs on a lathe first. Cost comparison
     # alone can otherwise choose box milling for short shafts and carriers.
-    predominantly_round=(check.get('turning',{}).get('coaxial_surface_fraction',0)>=.6)
+    predominantly_round=(check.get('turning',{}).get('coaxial_surface_fraction',0)>=.6 or bool(groove_faces))
     round_variants=[v for v in variants if v['id']=='round_turn_mill']
     chosen=(round_variants[0] if predominantly_round and round_variants else
             min(variants,key=lambda v:v['estimate']['minutes']['nominal']))
@@ -471,7 +502,7 @@ def make_route(data,check,model,tri,rates):
     # A geometric refusal or an unverified alternate process leaves work out of
     # every stock route. Keep measured subtotals, never label them full totals.
     unresolved=[i for i in data.get('issues',[]) if i.get('severity') in ('refuse','blocked','owner_restriction') or i.get('process_review') or i.get('process_unresolved')]
-    unestimated=any(o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting' for v in variants for o in v['route'])
+    unestimated=any(o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting' for o in chosen['route'])
     gear_unestimated=bool(data.get('gear_cutting_review') or check.get('gear_cutting_review'))
     if gear_unestimated:
         data['estimate']['without_teeth']=True

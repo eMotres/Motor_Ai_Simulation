@@ -356,6 +356,196 @@ def annular_process_review(issue, model, residual_points=None, triangles=None, f
     return False
 
 
+def _ring_section(triangles, z, floor_radius, internal):
+    """Nearest neighboring wall in each angular sector of a STEP section."""
+    crossing = triangles[(triangles[:, :, 2].min(axis=1) <= z) &
+                         (triangles[:, :, 2].max(axis=1) >= z)]
+    result = np.full(36, -np.inf if internal else np.inf)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        delta = crossing[:, b, 2] - crossing[:, a, 2]
+        valid = np.abs(delta) > 1e-10
+        fraction = np.zeros(len(delta))
+        fraction[valid] = (z - crossing[valid, a, 2]) / delta[valid]
+        valid &= (fraction >= 0) & (fraction <= 1)
+        if not valid.any():
+            continue
+        points = crossing[valid, a] + fraction[valid, None] * (crossing[valid, b] - crossing[valid, a])
+        radii = np.linalg.norm(points[:, :2], axis=1)
+        valid_radius = radii < floor_radius - .02 if internal else radii > floor_radius + .02
+        points, radii = points[valid_radius], radii[valid_radius]
+        sectors = np.floor((np.arctan2(points[:, 1], points[:, 0]) + math.pi) * 36 / (2 * math.pi)).astype(int) % 36
+        if internal:
+            np.maximum.at(result, sectors, radii)
+        else:
+            np.minimum.at(result, sectors, radii)
+    if not np.isfinite(result).all():
+        return None
+    return [float(result.min()), float(result.max())]
+
+
+def _projected_min_radius(triangles):
+    xy = triangles[:, :, :2]
+    result = np.linalg.norm(xy, axis=2).min(axis=1)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        edge = xy[:, b] - xy[:, a]
+        length2 = np.einsum('ij,ij->i', edge, edge)
+        fraction = np.clip(-np.einsum('ij,ij->i', xy[:, a], edge) / np.maximum(length2, 1e-20), 0, 1)
+        closest = xy[:, a] + fraction[:, None] * edge
+        result = np.minimum(result, np.linalg.norm(closest, axis=1))
+    # A triangulated disk can cover the axis without any edge approaching it.
+    cross = lambda x, y: x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]
+    ab = cross(xy[:, 1] - xy[:, 0], -xy[:, 0])
+    bc = cross(xy[:, 2] - xy[:, 1], -xy[:, 1])
+    ca = cross(xy[:, 0] - xy[:, 2], -xy[:, 2])
+    inside = ((ab >= -1e-8) & (bc >= -1e-8) & (ca >= -1e-8)) | ((ab <= 1e-8) & (bc <= 1e-8) & (ca <= 1e-8))
+    result[inside] = 0
+    return result
+
+
+def _bore_section_min(triangles, z):
+    crossing = triangles[(triangles[:, :, 2].min(axis=1) <= z) &
+                         (triangles[:, :, 2].max(axis=1) >= z)]
+    sectors = np.full(36, np.inf)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        delta = crossing[:, b, 2] - crossing[:, a, 2]
+        valid = np.abs(delta) > 1e-10
+        fraction = np.zeros(len(delta))
+        fraction[valid] = (z - crossing[valid, a, 2]) / delta[valid]
+        valid &= (fraction >= 0) & (fraction <= 1)
+        if not valid.any():
+            continue
+        points = crossing[valid, a] + fraction[valid, None] * (crossing[valid, b] - crossing[valid, a])
+        radii = np.linalg.norm(points[:, :2], axis=1)
+        bins = np.floor((np.arctan2(points[:, 1], points[:, 0]) + math.pi) * 36 / (2 * math.pi)).astype(int) % 36
+        np.minimum.at(sectors, bins, radii)
+    return float(sectors.min()) if np.isfinite(sectors).all() else None
+
+
+def _ring_entry_clearance(triangles, model, lo, hi, radius, before, after, internal, entry):
+    if internal:
+        entry_radius = float((before if entry == 0 else after)[0])
+        end = float(model['bbox_mm'][0 if entry == 0 else 1][2])
+        start = lo if entry == 0 else hi
+        corridor = triangles[(triangles[:, :, 2].max(axis=1) >= min(end, start) - .001) &
+                             (triangles[:, :, 2].min(axis=1) <= max(end, start) + .001)]
+        if len(corridor) == 0 or np.any(_projected_min_radius(corridor) < entry_radius - .1):
+            return None
+        # Every axial section must retain an open, nearly constant bore.
+        aperture = entry_radius
+        for z in np.linspace(end + .05 * np.sign(start - end),
+                             start - .05 * np.sign(start - end),
+                             max(3, int(abs(start - end) / .25) + 1)):
+            section = _bore_section_min(triangles, float(z))
+            if section is None or section < entry_radius - .1:
+                return None
+            aperture = min(aperture, section)
+        return aperture
+    # A radial OD tool needs the entire floor-width slab exposed from outside.
+    low, high = lo + 1e-5, hi - 1e-5
+    interior = triangles[(triangles[:, :, 2].max(axis=1) > low) &
+                         (triangles[:, :, 2].min(axis=1) < high)]
+    if len(interior) == 0:
+        return None
+    # Exact polygon clipping at both axial slab planes catches narrow ridges
+    # that a finite number of sampled sections could miss.
+    inside = (interior[:, :, 2] >= low) & (interior[:, :, 2] <= high)
+    radii = np.linalg.norm(interior[:, :, :2], axis=2)
+    max_radius = float(radii[inside].max()) if inside.any() else 0.
+    for z in (low, high):
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            delta = interior[:, b, 2] - interior[:, a, 2]
+            valid = np.abs(delta) > 1e-10
+            fraction = np.zeros(len(delta))
+            fraction[valid] = (z - interior[valid, a, 2]) / delta[valid]
+            valid &= (fraction >= 0) & (fraction <= 1)
+            if valid.any():
+                points = interior[valid, a] + fraction[valid, None] * (interior[valid, b] - interior[valid, a])
+                max_radius = max(max_radius, float(np.linalg.norm(points[:, :2], axis=1).max()))
+    if max_radius > radius + .08:
+        return None
+    return float('inf')
+
+
+def annular_groove_proof(issue, model, residual_points, triangles, face_ids):
+    """Own a sampled full-ring relief only with two measured shoulder profiles."""
+    if (issue.get('kind') != 'swept_residual' or
+            issue.get('diagnosis') not in ('finite cutter, shank/holder or depth limit',
+                                           'occluded ledge / undercut') or
+            issue.get('feature_kind') == 'pin_groove'):
+        return None
+    box = np.asarray(issue.get('bbox_mm'), float)
+    if box.shape != (2, 3):
+        return None
+    owned = np.all((residual_points >= box[0] - .001) & (residual_points <= box[1] + .001), axis=1)
+    points = residual_points[owned]
+    if len(points) < 100:
+        return None
+    point_radii = np.linalg.norm(points[:, :2], axis=1)
+    for face in model['faces']:
+        if face.get('type') != 'Cylinder' or face.get('u_span_rad', 0) < 2 * math.pi - 1e-4:
+            continue
+        axis = np.asarray(face.get('axis'), float)
+        origin = np.asarray(face.get('axis_origin_mm'), float)
+        axial = np.asarray(face.get('axial_range_mm'), float)
+        if (axis.shape != (3,) or origin.shape != (3,) or axial.shape != (2,) or
+                abs(np.linalg.norm(axis) - 1) > 1e-6 or abs(axis[2]) < 1 - 1e-6 or
+                np.linalg.norm(origin[:2]) > .01):
+            continue
+        lo, hi = sorted((origin + axis * axial[:, None])[:, 2])
+        width = hi - lo
+        radius = float(face['radius_mm'])
+        internal = bool(face.get('internal'))
+        if (width <= .05 or points[:, 2].min() < lo - .05 or points[:, 2].max() > hi + .05 or
+                (not internal and point_radii.min() < radius - .12) or
+                (not internal and point_radii.max() < radius + .05) or
+                (internal and point_radii.max() > radius + .12)):
+            continue
+        surface = triangles[face_ids == int(face['face'])]
+        if len(surface) < 12:
+            continue
+        vertices = surface.reshape(-1, 3)
+        angles = np.arctan2(vertices[:, 1], vertices[:, 0])
+        bins = np.floor((angles + math.pi) * 36 / (2 * math.pi)).astype(int) % 36
+        if len(np.unique(bins)) != 36:
+            continue
+        before = _ring_section(triangles, lo - .05, radius, internal)
+        after = _ring_section(triangles, hi + .05, radius, internal)
+        if before is None or after is None:
+            continue
+        # A true groove has a recessed floor and shoulders on both sides.
+        if internal:
+            if before[1] > radius - .04 or after[1] > radius - .04:
+                continue
+            depths = [radius - before[1], radius - after[1]]
+            entry = int(np.argmin(depths))  # smallest bore-entry step
+        else:
+            if before[0] < radius + .04 or after[0] < radius + .04:
+                continue
+            depths = [before[0] - radius, after[0] - radius]
+            entry = int(np.argmax(depths))  # full tool penetration from largest shoulder
+        depth = float(depths[entry])
+        if (depth <= 0 or point_radii.max() > max(radius, before[1], after[1]) + .1 or
+                (internal and point_radii.min() < (before if entry == 0 else after)[0] - .1)):
+            continue
+        aperture = _ring_entry_clearance(triangles, model, lo, hi, radius, before, after, internal, entry)
+        if aperture is None:
+            continue
+        return {'method': 'full-angular STEP cylinder, neighboring sections and owned residual',
+                'face_id': int(face['face']), 'internal': internal,
+                'floor_radius_mm': radius, 'z_range_mm': [float(lo), float(hi)],
+                'width_mm': float(width), 'depth_mm': depth,
+                'before_radius_range_mm': before, 'after_radius_range_mm': after,
+                'entry_side': 'before' if entry == 0 else 'after',
+                'entry_radius_mm': float((before if entry == 0 else after)[0 if internal else 1]),
+                'minimum_entry_aperture_mm': float(aperture) if internal else None,
+                'angular_bins': 36, 'sample_count': int(len(points)),
+                'sample_radius_range_mm': [float(point_radii.min()), float(point_radii.max())],
+                'sample_z_range_mm': [float(points[:, 2].min()), float(points[:, 2].max())],
+                'amber': bool(width < .5 - 1e-6 or depth > 3 * width + 1e-6),
+                'tool': 'INTERNAL_GROOVE_W_MATCH' if internal else 'EXTERNAL_GROOVE_W_MATCH'}
+    return None
+
+
 def annotate_pin_grooves(issues, model):
     """Identify a blind, capped, partial cylinder from its STEP topology."""
     by_id = {int(f['face']): f for f in model['faces']}

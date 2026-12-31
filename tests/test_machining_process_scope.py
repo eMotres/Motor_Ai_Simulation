@@ -5,7 +5,7 @@ import numpy as np
 
 from motor_ai_sim.machining.engine import _plain_verdict
 from motor_ai_sim.machining.planner.geometry_scope import (
-    annular_process_review, gear_issue_owned, gear_tooth_scope,
+    annular_process_review, annular_groove_proof, gear_issue_owned, gear_tooth_scope,
     gear_missing_sample_fallback, turning_residual_proof, annotate_pin_grooves)
 
 
@@ -215,3 +215,71 @@ def test_missing_tooth_samples_need_congruent_measured_periodic_siblings():
     outside = samples.copy()
     outside[:40, 2] = 4.
     assert fallback(issues, outside) == []
+
+
+def _synthetic_ring(internal=False):
+    """Independent revolved STEP-like surface, with two distinct shoulders."""
+    floor = 6.
+    left, right = (5.8, 4.) if internal else (8., 7.)
+    triangles, face_ids = [], []
+    for radius, low, high, face in ((left, -1., 0., 2), (floor, 0., 1., 1),
+                                    (right, 1., 2., 3)):
+        for i in range(72):
+            a, b = 2 * math.pi * i / 72, 2 * math.pi * (i + 1) / 72
+            p = lambda angle, z: [radius * math.cos(angle), radius * math.sin(angle), z]
+            triangles.extend(([p(a, low), p(b, low), p(b, high)],
+                              [p(a, low), p(b, high), p(a, high)]))
+            face_ids.extend((face, face))
+    for z, outer, inner in ((0., max(left, floor), min(left, floor)),
+                            (1., max(right, floor), min(right, floor))):
+        for i in range(72):
+            a, b = 2 * math.pi * i / 72, 2 * math.pi * (i + 1) / 72
+            p = lambda radius, angle: [radius * math.cos(angle), radius * math.sin(angle), z]
+            triangles.extend(([p(outer, a), p(outer, b), p(inner, b)],
+                              [p(outer, a), p(inner, b), p(inner, a)]))
+            face_ids.extend((4, 4))
+    faces = [{'face': 1, 'type': 'Cylinder', 'radius_mm': floor,
+              'internal': internal, 'u_span_rad': 2 * math.pi,
+              'axis': [0, 0, 1], 'axis_origin_mm': [0, 0, 0],
+              'axial_range_mm': [0, 1]}]
+    model = {'faces': faces, 'bbox_mm': [[-8, -8, -1], [8, 8, 2]]}
+    radii = np.linspace(floor + (-.05 if internal else .05),
+                        floor + (-.01 if internal else .5), 120)
+    angles = np.linspace(-math.pi, math.pi, 120, endpoint=False)
+    points = np.column_stack((radii * np.cos(angles), radii * np.sin(angles),
+                              np.full(120, .5)))
+    issue = {'kind': 'swept_residual', 'diagnosis': 'occluded ledge / undercut',
+             'bbox_mm': [points.min(axis=0).tolist(), points.max(axis=0).tolist()]}
+    return issue, model, points, np.asarray(triangles), np.asarray(face_ids)
+
+
+def test_full_ring_needs_coaxial_floor_two_shoulders_and_owned_residual():
+    issue, model, points, triangles, face_ids = _synthetic_ring()
+    proof = annular_groove_proof(issue, model, points, triangles, face_ids)
+    assert proof and proof['face_id'] == 1 and proof['depth_mm'] > 1.9
+    assert proof['width_mm'] == 1 and not proof['amber']
+    for patch in ({'u_span_rad': 2 * math.pi - .02},
+                  {'axis': [.01, 0, math.sqrt(1 - .01**2)]},
+                  {'axis_origin_mm': [.1, 0, 0]}):
+        changed = copy.deepcopy(model)
+        changed['faces'][0].update(patch)
+        assert annular_groove_proof(issue, changed, points, triangles, face_ids) is None
+    assert annular_groove_proof(dict(issue, feature_kind='pin_groove'), model,
+                               points, triangles, face_ids) is None
+    assert annular_groove_proof(issue, model, points[:20], triangles, face_ids) is None
+
+
+def test_internal_ring_rejects_closed_bore_and_external_ring_rejects_shell():
+    issue, model, points, triangles, face_ids = _synthetic_ring(internal=True)
+    proof = annular_groove_proof(issue, model, points, triangles, face_ids)
+    assert proof and proof['internal'] and proof['entry_side'] == 'before'
+    assert abs(proof['depth_mm'] - .2) < .02
+    cap = np.array([[[0, 0, -.5], [5.8, 0, -.5], [0, 5.8, -.5]]])
+    blocked = np.concatenate((triangles, cap))
+    assert annular_groove_proof(issue, model, points, blocked,
+                                np.r_[face_ids, 9]) is None
+    issue, model, points, triangles, face_ids = _synthetic_ring()
+    shell = np.array([[[7, 0, .45], [7, 0, .55], [7, .1, .5]]])
+    blocked = np.concatenate((triangles, shell))
+    assert annular_groove_proof(issue, model, points, blocked,
+                                np.r_[face_ids, 9]) is None

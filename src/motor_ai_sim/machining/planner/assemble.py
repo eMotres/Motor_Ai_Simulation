@@ -105,7 +105,7 @@ def build_part(source,out,rates_path):
     from .geometry_scope import (gear_tooth_scope,gear_issue_owned,
                                  gear_missing_sample_fallback,annotate_pin_grooves,
                                  annotate_planar_recesses,turning_residual_proof,
-                                 annular_process_review)
+                                 annular_process_review,annular_groove_proof)
     gear_scope=gear_tooth_scope(m,t,face_ids)
     annotate_pin_grooves(c['issues'],m)
     annotate_planar_recesses(c['issues'],m)
@@ -223,6 +223,23 @@ def build_part(source,out,rates_path):
         w['cutter']=w['cutter'].copy();w['setup']=w['setup'].copy()
         tooth_samples=np.isin(w['faces'],gear_scope['face_ids'])
         w['cutter'][tooth_samples]=-1;w['setup'][tooth_samples]=-1
+    annular_grooves=[]
+    for issue in list(c['issues']):
+        proof=annular_groove_proof(issue,m,res,t,face_ids)
+        if not proof:
+            continue
+        if not any(row['face_id']==proof['face_id'] for row in annular_grooves):
+            annular_grooves.append(proof)
+        if proof['amber']:
+            issue.update(severity='check',process_unresolved=False,process_review=False,
+                         feature_kind='annular_groove',
+                         reason='Measured annular groove exceeds the width/depth planning limit; tool reach needs review.')
+        else:
+            c['issues'].remove(issue)
+        bbox=np.asarray(issue['bbox_mm'],float)
+        res=res[~np.all((res>=bbox[0]-.001)&(res<=bbox[1]+.001),axis=1)]
+    if annular_grooves:
+        c['annular_groove_reviews']=annular_grooves
     if any(i.get('process_review') for i in c['issues']) and not any(
             i.get('severity') in ('refuse','blocked','owner_restriction') for i in c['issues']):
         n=sum(bool(i.get('process_review')) for i in c['issues'])
@@ -296,6 +313,8 @@ def build_part(source,out,rates_path):
         p['gear_scope']=c['gear_scope']
     if c.get('turning_residual_proofs'):
         p['turning_residual_proofs']=c['turning_residual_proofs']
+    if c.get('annular_groove_reviews'):
+        p['annular_groove_reviews']=c['annular_groove_reviews']
     p=route(p,c,m,t,rates)
     omitted=[o for o in p.get('route',[]) if o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting']
     for kind,label in (('threading','threads'),('drilling','holes'),('od_grooving','annular grooves')):

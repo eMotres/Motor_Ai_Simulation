@@ -7,8 +7,42 @@ export function estimateForDisplay(estimate?: {minutes?:Interval|null; estimated
   const partial = estimate?.route_complete === false || estimate?.without_teeth === true;
   return {minutes: nominal(estimate?.minutes ?? estimate?.estimated_operations_minutes), cost: partial ? estimate?.estimated_operations_cost ?? estimate?.owner_cost?.total : estimate?.owner_cost?.total, partial};
 }
-export function visibleOperations<T extends {minutes?:Interval|null; included?:boolean; required?:boolean; time_source?:string; type?:string}>(route: ReadonlyArray<T>): T[] { return route.filter((op) => (op.time_source === 'unestimated' && (op.required || ['threading','drilling','gear_cutting','od_grooving'].includes(op.type ?? ''))) || (op.included !== false && (op.minutes?.nominal ?? op.minutes?.high ?? op.minutes?.low ?? 0) > 0)); }
-export function toolName(raw?: string, labels: {drill?:string; endMill?:string; turningTool?:string; countersink?:string; tap?:string; groovingBlade?:string} = {}): string {
+export function visibleOperations<T extends {minutes?:Interval|null; included?:boolean; required?:boolean; time_source?:string; type?:string}>(route: ReadonlyArray<T>): T[] { return route.filter((op) => (op.time_source === 'unestimated' && (op.required || ['threading','drilling','gear_cutting','od_grooving','id_grooving'].includes(op.type ?? ''))) || (op.included !== false && (op.minutes?.nominal ?? op.minutes?.high ?? op.minutes?.low ?? 0) > 0)); }
+export interface SceneColour {role:string; color:string; smallCutter?:boolean; severity?:string}
+export function sceneLegendItems(items:ReadonlyArray<SceneColour>):Array<{key:string;color:string}> {
+  const seen=new Set<string>(); const out:Array<{key:string;color:string}>=[];
+  for(const item of items){
+    const key=item.role==='part'?'partSurface':item.role==='region'?(item.smallCutter?'smallCutterRegion':'machinedRegion'):
+      item.role==='remaining'?'problemRegion':item.role==='remaining_review'?'reviewRegion':item.role==='issue_marker'?
+      (['refuse','blocked','owner_restriction'].includes(item.severity??'')?'problemRegion':['info','note'].includes(item.severity??'')?'otherMarker':'reviewRegion'):null;
+    if(!key) continue;
+    const unique=`${key}:${item.color}`;
+    if(!seen.has(unique)){seen.add(unique);out.push({key,color:item.color});}
+  }
+  return out;
+}
+export function combineAdjacentOperations<T extends {id:string; title:string; type?:string; setup?:string; tool?:string; regions?:string[]; minutes?:Interval|null; depth_mm?:number|null; side_up?:number[]|null; included?:boolean; required?:boolean; time_source?:string; basis?:{holes?:number; width_mm?:number; depth_mm?:number; diameter_mm?:number; radius_mm?:number}}>(route: ReadonlyArray<T>): Array<T & {sourceIds:string[]; operationCount:number; holeCount:number}> {
+  const out: Array<T & {sourceIds:string[]; operationCount:number; holeCount:number}> = [];
+  for (const op of route) {
+    const previous = out[out.length - 1];
+    const same = previous && previous.type === op.type && previous.setup === op.setup && previous.tool === op.tool && previous.title === op.title &&
+      previous.depth_mm === op.depth_mm && JSON.stringify(previous.side_up??null)===JSON.stringify(op.side_up??null) &&
+      previous.basis?.width_mm===op.basis?.width_mm && previous.basis?.depth_mm===op.basis?.depth_mm &&
+      previous.basis?.diameter_mm===op.basis?.diameter_mm && previous.basis?.radius_mm===op.basis?.radius_mm &&
+      previous.included === op.included && previous.required === op.required && previous.time_source === op.time_source &&
+      Boolean(previous.minutes)===Boolean(op.minutes);
+    const holes=op.type==='drilling' ? Math.max(1,op.basis?.holes??1) : 0;
+    if (!same) { out.push({ ...op, sourceIds: [op.id], operationCount:1, holeCount:holes }); continue; }
+    previous.sourceIds.push(op.id); previous.operationCount++; previous.holeCount+=holes;
+    previous.regions = [...(previous.regions ?? []), ...(op.regions ?? [])];
+    if(previous.minutes && op.minutes) previous.minutes={
+      low:previous.minutes.low!==undefined && op.minutes.low!==undefined?previous.minutes.low+op.minutes.low:undefined,
+      nominal:previous.minutes.nominal!==undefined && op.minutes.nominal!==undefined?previous.minutes.nominal+op.minutes.nominal:undefined,
+      high:previous.minutes.high!==undefined && op.minutes.high!==undefined?previous.minutes.high+op.minutes.high:undefined};
+  }
+  return out;
+}
+export function toolName(raw?: string, labels: {drill?:string; endMill?:string; turningTool?:string; countersink?:string; tap?:string; groovingBlade?:string; internalGroovingTool?:string; externalGroovingTool?:string} = {}): string {
   if (!raw) return '—';
   const size=raw.match(/(?:DRILL|END_MILL|MILL)[_ ]?(?:D)?(\d+(?:\.\d+)?)/i)?.[1];
   const bullnose=raw.match(/^D(\d+(?:\.\d+)?)_R(\d+(?:\.\d+)?)_BULL$/i);
@@ -21,6 +55,8 @@ export function toolName(raw?: string, labels: {drill?:string; endMill?:string; 
   if (/^CSINK/i.test(raw)) return `${labels.countersink ?? 'Countersink'}${raw.match(/^CSINK(\d+)/i)?.[1] ? ` ${raw.match(/^CSINK(\d+)/i)?.[1]}°` : ''}`;
   if (/^TAP[_ ]/i.test(raw)) return `${labels.tap ?? 'Tap'} ${raw.replace(/^TAP[_ ]/i,'').replace(/_/g,' ')}`;
   if (/^OD_GROOVE_BLADE/i.test(raw)) return labels.groovingBlade ?? 'Grooving blade';
+  if (/^INTERNAL_GROOVE_W_MATCH$/i.test(raw)) return labels.internalGroovingTool ?? 'Internal grooving tool';
+  if (/^EXTERNAL_GROOVE_W_MATCH$/i.test(raw)) return labels.externalGroovingTool ?? 'External grooving tool';
   return raw.replace(/_/g,' ');
 }
 export function setupName(raw?:string, label='Setup'):string { const number=raw?.match(/^(?:S|T|SETUP[_ ]?)(\d+)$/i)?.[1]; return number ? `${label} ${number}` : raw?.replace(/_/g,' ') ?? '—'; }
@@ -86,7 +122,8 @@ export function aggregateMachiningVerdicts(parts: ReadonlyArray<PartVerdict>): {
   return {verdict:'can',issues};
 }
 export function completedVersion(model:{version:number;display_version?:number;last_finished_version?:number;state:string}):number|undefined { return model.display_version ?? model.last_finished_version ?? (model.state==='ready' ? model.version : undefined); }
-export function regionNames(route:ReadonlyArray<{id:string;regions?:string[]}>,id:string|null):Set<string> {return new Set(route.find((op)=>op.id===id)?.regions?.map((r)=>`region:${r}`)??[]);}
+export function regionNames(route:ReadonlyArray<{id:string;regions?:string[]}>,id:string|null):Set<string> { const ids = new Set((id ?? '').split(',').filter(Boolean)); return new Set(route.filter((op) => ids.has(op.id)).flatMap((op) => op.regions?.map((r)=>`region:${r}`) ?? [])); }
+export function toggleOperationSelection(current:string|null,sourceIds:ReadonlyArray<string>):string|null { const joined=sourceIds.join(','); return joined===current?null:joined; }
 export function operationForRegion(route:ReadonlyArray<{id:string;regions?:string[]}>,region:string):string|null {return route.find((op)=>op.regions?.includes(region))?.id??null;}
 export function indexedDrillingTitle(op:{title:string;type?:string;included?:boolean;side_up?:number[]|null},stockVariant?:string,stockAxis?:number[]|null,label='4th-axis indexing / live tools'):string {
   if (stockVariant!=='round_turn_mill' || op.type!=='drilling' || op.included===false || /4th.axis|live tools/i.test(op.title)) return op.title;

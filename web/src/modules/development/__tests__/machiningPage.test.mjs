@@ -100,9 +100,8 @@ test('one version polls at 60 seconds, pauses hidden and stops on every terminal
   }
 });
 
-test('machining page keeps the main list to selected parts and marks missing material',()=>{
+test('machining page keeps every part in one list and marks missing material',()=>{
   const page=readFileSync(new URL('../components/ProjectMachining.tsx',import.meta.url),'utf8');
-  assert.match(page,/selectedParts\.map/);
   assert.match(page,/\(model\?\.parts \?\? \[\]\)\.map/);
   assert.match(page,/!p\.machined \? t\('machining\.notChecked'\)/);
   assert.match(page,/summary\?\.machined && model\?\.state !== 'no_parts' && recordKey ===/);

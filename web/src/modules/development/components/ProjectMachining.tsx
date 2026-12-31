@@ -296,7 +296,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         </Stack>
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
           <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:displayedRoute.unknown_tool_count?`${displayedRoute.totals.tool_count}+?`:displayedRoute.totals.tool_count}) : t('machining.noResult')}</Typography>
-          {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>
+          {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}
         </Stack>
         <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
           <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}

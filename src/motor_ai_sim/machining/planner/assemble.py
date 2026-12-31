@@ -113,7 +113,7 @@ def build_part(source,out,rates_path):
     for issue in c['issues']:
         if issue.get('severity')!='refuse' or issue.get('feature_kind')=='pin_groove':continue
         if gear_scope:continue
-        proof=turning_residual_proof(issue,m,res,t,face_ids)
+        proof=turning_residual_proof(issue,m,res,t,face_ids,catalogue=c.get('catalogue_snapshot'),material=rates['material'])
         if proof:
             turned_residuals.append((issue,proof))
         elif annular_process_review(issue,m,res,t,face_ids):
@@ -162,6 +162,11 @@ def build_part(source,out,rates_path):
                             'severity':'check','process_unresolved':True,'point_mm':point,
                             'feature':feature.get('designation') or feature.get('size') or feature.get('m'),
                             'reason':reason})
+    missing_drills={note['face']:note for note in c.get('tool_notes',[]) if note.get('code')=='no_drill'}
+    for issue in c['issues']:
+        linked=set(issue.get('faces',[]))
+        if linked and linked.issubset(missing_drills) and issue.get('kind')=='unreached_surface':
+            issue.update(severity='note',reason=missing_drills[next(iter(linked))]['text'],process_unresolved=False)
     gear_issues=[issue for issue in c['issues'] if gear_scope and gear_issue_owned(issue,gear_scope,m,res)]
     if gear_scope:
         # checker.volume retains at most 250000 picture samples; without

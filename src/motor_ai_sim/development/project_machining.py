@@ -154,6 +154,11 @@ def _public_model(project_id: str, user: dict, project: dict, model: dict) -> di
             finished = None
         except HTTPException:
             continue
+    from motor_ai_sim.machining.catalogue import snapshot, digest
+    current_revision = digest(snapshot(_base()))
+    latest_result = read_json(folder / latest / "result.json", {})
+    if state == "ready" and latest_result.get("catalogue_revision") != current_revision:
+        state = "waiting"
     selections = normalize(read_json(_safe_output(folder / "parts.json")))
     parts = []
     for name, choice in selections.items():
@@ -189,6 +194,49 @@ async def list_machining(request: Request, project_id: str):
     return _json({"can_view": True, "can_edit": CAD.may_edit(user, project),
             "models": [_public_model(project_id, user, project, model) for model in CAD._all()
                        if project_id in model.get("projects", []) and CAD.may_view(user, project, model)]})
+
+
+def _tool_view(catalogue: dict, user: dict, project: dict) -> dict:
+    from motor_ai_sim.machining.catalogue import digest
+    return {"catalogue": public_part(catalogue, access.sees_prices(user, project)),
+            "revision": digest(catalogue), "can_edit": CAD.may_edit(user, project),
+            "can_see_money": access.sees_prices(user, project)}
+
+
+@router.get("/{project_id}/machining/tools")
+async def get_tools(request: Request, project_id: str):
+    from motor_ai_sim.machining.catalogue import snapshot
+    user, project, _ = _context(request, project_id)
+    _safe_output(_base() / "tools.json")
+    return _json(_tool_view(snapshot(_base()), user, project))
+
+
+@router.put("/{project_id}/machining/tools")
+async def put_tools(request: Request, project_id: str):
+    from motor_ai_sim import json_store
+    from motor_ai_sim.machining.catalogue import snapshot, validate, digest
+    user, project, _ = _context(request, project_id, edit=True)
+    body = await _body(request)
+    path = _safe_output(_base() / "tools.json")
+    with json_store.lock_for(path):
+        current = snapshot(_base())
+        if body.get("revision") != digest(current):
+            raise HTTPException(409, "Tools changed; reload the catalogue")
+        try:
+            candidate = validate(body.get("catalogue"))
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from None
+        if not access.sees_prices(user, project):
+            old = {r["id"]: r for r in current["tools"]}
+            for row in candidate["tools"]:
+                if row.get("price") is not None:
+                    raise HTTPException(403, "Price permission is required")
+                if "price" in old.get(row["id"], {}):
+                    row["price"] = old[row["id"]]["price"]
+        atomic_json(path, {"revision": digest(candidate), "catalogue": candidate})
+    # Readers derive stale status from the revision; do not race the worker's
+    # state.json writes. The serial worker discovers stale stored versions.
+    return _json(_tool_view(candidate, user, project))
 
 
 @router.get("/{project_id}/machining/{model_id}/parts")
@@ -246,6 +294,10 @@ async def verdict(request: Request, project_id: str, model_id: str, version: str
                             for p in parts if isinstance(p, dict)]
         if result.get("error") and "error" not in out:
             out["error"] = str(result["error"])
+    from motor_ai_sim.machining.catalogue import snapshot, digest
+    if out["state"] == "ready" and result.get("catalogue_revision") != digest(snapshot(_base())):
+        out["state"] = "waiting"
+        out["reason"] = "Tools changed"
     return _json(out)
 
 

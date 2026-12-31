@@ -215,6 +215,18 @@ def make_route(data,check,model,tri,rates):
     try:from .planning import interval,mill_time
     except ImportError:from planning import interval,mill_time
     tools={t['name']:t for t in check.get('process_tools',check['input']['cutters'])};variants=[];allroutes={}
+    catalogue=check.get('catalogue_snapshot')
+    from ..tool_selection import process_tool,process_record
+    from .planning import drill_feed
+    def choose(kind,**requirements):
+        row=process_tool(catalogue,rates['material'],kind,**requirements) if catalogue else None
+        if row:
+            record=process_record(row)
+            from ..catalogue import material_group
+            if material_group(rates['material']) not in (row.get('feed_material') or ''):record['cutting_source']=None
+            tools[record['name']]=record
+            return record['name']
+        return None
     tooth_faces=set((data.get('gear_scope') or {}).get('face_ids',[]))
     groove_faces={g['face_id'] for g in data.get('annular_groove_reviews', [])}
     for stock in stock_options(data,check,model,tri,rates):
@@ -234,8 +246,10 @@ def make_route(data,check,model,tri,rates):
         add('preparation','Prepare program, tools and first-part sheet',rates['preparation_min'],note='Full preparation charged once to this one part; no batches.')
         turn_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in turned and f['face'] not in groove_faces)
         if round_stock:
+            machine=rates.get('machine',{});kc=2100 if 'steel' in rates['material'].lower() else 800
+            power_mrr=machine.get('spindle_power_kw',2.2)*60e6*machine.get('efficiency',.8)/kc
             finish_rate=min(rates['turning']['finish_area_mm2_min'],math.pi*stock['diameter_mm']/2*rates['turning']['rpm_cap']*rates['turning']['finish_feed_mm_rev'])
-            turning=stock['turning_removed_volume_mm3']/rates['turning']['rough_mrr_mm3_min']+stock['boring_removed_volume_mm3']/rates['turning']['bore_mrr_mm3_min']+turn_area/finish_rate
+            turning=stock['turning_removed_volume_mm3']/min(rates['turning']['rough_mrr_mm3_min'],power_mrr)+stock['boring_removed_volume_mm3']/min(rates['turning']['bore_mrr_mm3_min'],power_mrr)+turn_area/finish_rate
             related=[r['id'] for r in data['regions'] if turned.intersection(r['faces'])]
             for i in [1,2]:
                 add('turning',f'Rough/finish round blank, chucking {i}',turning*.5*1.15+rates['clamp_min_per_setup']+rates['tool_change_min'],'machine',f'T{i}','TURN_OD / BORING_BAR' if stock['boring_removed_volume_mm3'] else 'TURN_OD',related,
@@ -259,6 +273,7 @@ def make_route(data,check,model,tri,rates):
             declared_tool=exact_drill(tools.values(),diameter)
             setups=[s for s in data['setups'] if abs(float(np.dot(s['direction'],bore['axis'])))>.995]
             if not setups or depth<=0:continue
+            if not declared_tool and rates.get('catalogue_only'):continue
             if not declared_tool:
                 # The matching diameter is an assumed planning tool; it is
                 # never represented as a checked or stocked cutter.
@@ -277,7 +292,7 @@ def make_route(data,check,model,tri,rates):
         # association is unresolved and exactly one cylinder group remains.
         independent_unmatched=sum(i.get('kind')=='design_hole_unmatched' for i in data.get('not_checked',[]))
         independent_candidates={}
-        if independent_unmatched==1:
+        if independent_unmatched==1 and not rates.get('catalogue_only'):
             excluded=drill_faces|turned|{f for h in fallback_holes.values() for f in h['group_faces']}
             for f in model['faces']:
                 if f.get('type')!='Cylinder' or not f.get('internal') or f['face'] in excluded:continue
@@ -320,7 +335,17 @@ def make_route(data,check,model,tri,rates):
         unestimated_bulk=bulk if tooth_faces else 0.
         rough=rates['roughing'];rpm=min(rough['rpm_cap'],1000*rough['vc_m_min']/(math.pi*10));feed=rpm*rough['teeth']*rough['fz_mm'];mrr=feed*rough['ap_mm']*rough['ae_mm']
         used=set();rough_setups=sorted(set(r['setup'] for r,a in milling));bulk_minutes=bulk/mrr
-        for sid in ([] if tooth_faces else rough_setups):
+        if rates.get('catalogue_only'):
+            for sid in ([] if tooth_faces else rough_setups):
+                rows=[(r,a) for r,a in milling if r['setup']==sid]
+                rough_tool=max((tools[r['cutter']] for r,a in rows),key=lambda tool:tool['diameter'])
+                share=sum(a for r,a in rows)/max(finish_area,1e-12)
+                basis=mill_time(bulk*share,0,rough_tool['diameter'],rates,rough_tool)
+                cut=basis['rough_min'];clamp=clamp_time(sid);used.add(sid)
+                add('roughing','Bulk rough '+sid,cut*1.15+clamp+rates['tool_change_min'],'machine',sid,
+                    rough_tool['name'],[r['id'] for r,a in rows],basis=dict(basis,clamp_min=clamp),
+                    note='Assumed bulk allocation to the largest catalogue cutter checked in this setup.')
+        for sid in ([] if tooth_faces or rates.get('catalogue_only') else rough_setups):
             rows=[(r,a) for r,a in milling if r['setup']==sid];share=sum(a for r,a in rows)/max(finish_area,1e-12);clamp=clamp_time(sid);minutes=bulk_minutes*share*1.15+clamp+rates['tool_change_min'];used.add(sid)
             op=add('roughing','Bulk rough '+sid,minutes,'machine',sid,'D10',[r['id'] for r,a in rows],basis={'allocated_removed_volume_mm3':bulk*share,'mrr_mm3_min':mrr,'rpm':rpm,'feed_mm_min':feed,'ap_mm':rough['ap_mm'],'ae_mm':rough['ae_mm'],'cutting_min':bulk_minutes*share,'clamp_min':clamp},note='Assumed adaptive roughing allocation. Small tools receive only the finishing/rest skin, never a share of the entire blank.')
             hotspots.append({'region':'bulk stock','setup':sid,'cutter':'D10','minutes':interval(bulk_minutes*share,rates),'operation':op['id'],'region_ids':op['regions'],'small_cutter':False})
@@ -329,11 +354,17 @@ def make_route(data,check,model,tri,rates):
             if kind=='tap_pending':
                 add('threads','Confirm tap and core drill: '+r['cutter'],rates['threads']['min_per_hole'],'machine',sid,r['cutter'],[r['id']],r['depth_mm'],note='Periodic bore details calculated. Thread designation, gauge, drill breakthrough and tap reach from drawing; excluded until specified.',included=False,source='from drawing');continue
             if kind=='drill':
-                holes=[d for d in check['selected_drilling'] if d['face'] in r['faces'] and d['face'] not in turned];rpm=min(rates['drilling']['rpm_cap'],1000*rates['drilling']['vc_m_min']/(math.pi*tool['diameter']));feed=rpm*rates['drilling']['feed_mm_rev'];cut=sum(d['total_tip_depth_mm'] for d in holes)/max(feed,1)*rates['drilling']['peck_factor']+len(holes)*rates['drilling']['position_min_per_hole'];basis={'holes':len(holes),'feed_mm_min':feed,'cutting_min':cut};title='Drill / ream '+r['cutter'];kind='drilling';note='Cylinder and entry calculated. Geometry-sized hole; drill/ream availability, tolerance and any tap callout require drawing/shop confirmation.'
+                holes=[d for d in check['selected_drilling'] if d['face'] in r['faces'] and d['face'] not in turned];rpm,feed=drill_feed(tool['diameter'],rates,tool);cut=sum(d['total_tip_depth_mm'] for d in holes)/max(feed,1)*rates['drilling']['peck_factor']+len(holes)*rates['drilling']['position_min_per_hole'];basis={'holes':len(holes),'feed_mm_min':feed,'cutting_min':cut};title='Drill / ream '+r['cutter'];kind='drilling';note='Cylinder and entry calculated. Geometry-sized hole; drill/ream availability, tolerance and any tap callout require drawing/shop confirmation.'
             elif kind=='countersink':cut=len(r['faces'])*rates['drilling']['countersink_min_per_face'];title='Chamfer hole entries';basis={'faces':r['faces'],'cutting_min':cut};note='Conical entry geometry calculated; countersink angle and depth must match drawing.'
             else:
-                volume=rest*area/max(finish_area,1e-12);basis=mill_time(volume,area,tool['diameter'],rates);cut=basis['rough_min']+basis['finish_min'];basis.update({'allocated_removed_volume_mm3':volume,'finished_area_mm2':area});title='Finish '+sid+' / '+r['cutter'];kind='milling';note='Milling ownership calculated. R1 feet use the named D4/R1 bull-nose where true contact-pose clearance passed.'
+                volume=rest*area/max(finish_area,1e-12);basis=mill_time(volume,area,tool['diameter'],rates,tool);cut=basis['rough_min']+basis['finish_min'];basis.update({'allocated_removed_volume_mm3':volume,'finished_area_mm2':area});title='Finish '+sid+' / '+r['cutter'];kind='milling';note='Milling ownership calculated. R1 feet use the named D4/R1 bull-nose where true contact-pose clearance passed.'
             basis.update({'clamp_min':clamp,'tool_change_min':rates['tool_change_min'],'rapid_min':cut*.15});op=add(kind,title,cut*1.15+clamp+rates['tool_change_min'],'machine',sid,r['cutter'],[r['id']],r['depth_mm'],basis,note,source='calculated')
+            if basis.get('unestimated'):
+                op.update(minutes=None,conditional_minutes=None,time_source='unestimated',included=False)
+            if tool.get('catalogue_id'):
+                op['basis'].update(needed_stickout_mm=r.get('needed_stickout_mm'),needs_slim_nut=r.get('needs_slim_nut',False),collet_size=r.get('collet_size') or tool.get('collet_size'),
+                                   maximum_stickout_mm=tool.get('stickout'),
+                                   holding_source='catalogue dimensions; installation assumptions in machine profile')
             hotspots.append({'region':r['id'],'setup':sid,'cutter':r['cutter'],'minutes':interval(cut,rates),'operation':op['id'],'small_cutter':kind=='milling' and tool['diameter']<4})
         explicit_threads = []
         credited_fallback_faces=set()
@@ -356,9 +387,14 @@ def make_route(data,check,model,tri,rates):
                 size = feature.get('size') or feature.get('designation') or feature.get('m')
                 explicit_threads.append(feature)
                 if size and bore and depth is not None:
-                    add('threading', f'Tap {size}, depth {depth:g} mm' + suffix,
+                    hole_type=feature.get('hole_type') or ('through' if feature.get('through') is True else 'blind' if feature.get('through') is False else None)
+                    chosen_thread=choose('tap',thread=size,depth=depth,hole_type=hole_type) if hole_type else None
+                    if not chosen_thread:chosen_thread=choose('thread_mill',thread=size,depth=depth)
+                    if not chosen_thread and bore:chosen_thread=choose('thread_turning',thread=size,depth=depth,bore=2*bore['radius_mm'],internal=True)
+                    add('threading', f'Thread {size}, depth {depth:g} mm' + suffix,
                         rates['threads']['min_per_hole'], 'machine',
-                        tool=f'TAP_{size}', depth=depth, source='from design',
+                        tool=chosen_thread or (None if catalogue else f'TAP_{size}'), depth=depth, source='from design',
+                        basis={'thread':size,'tool_to_be_chosen':not bool(chosen_thread)},
                         note='Internal STEP bore and design depth matched; tapping feed and tooling assumed.')
                 else:
                     row=add('threading', f'Thread {size or "designation unresolved"}, process to confirm' + suffix,
@@ -419,6 +455,21 @@ def make_route(data,check,model,tri,rates):
                 basis={'bore_faces':hole['group_faces'],'holes':1,'allocated_removed_volume_mm3':hole['volume_mm3'],
                        'feed_mm_min':feed,'cutting_min':cut},source='STEP geometry',
                 note='Unique unowned STEP cylinder; design association unverified. Matching drill assumed; shop availability unverified.')
+        if catalogue:
+            for feature in model.get('design_features',[]):
+                feature_type=str(feature.get('type',feature.get('kind',''))).lower()
+                if 'ream' not in feature_type and str(feature.get('tolerance',feature.get('fit',''))).upper()!='H7':continue
+                bore=feature_cylinder(feature,model['faces'])
+                if not bore:continue
+                diameter=2*bore['radius_mm'];depth=abs(float(np.diff(bore['axial_range_mm'])[0]))
+                chosen_reamer=choose('reamer',diameter=diameter,depth=depth)
+                selected_record=tools.get(chosen_reamer,{})
+                rpm,feed=drill_feed(diameter,rates,selected_record)
+                minutes=depth/max(feed,1)+rates['drilling']['position_min_per_hole']
+                add('reaming',f'Ream D{diameter:g} H7',minutes,'machine',tool=chosen_reamer,depth=depth,
+                    basis={'diameter_mm':diameter,'fit':'H7','tool_to_be_chosen':not bool(chosen_reamer),
+                           'rpm':rpm,'feed_mm_min':feed,'cutting_source':selected_record.get('cutting_source') or 'default_rates.json (assumed)'},
+                    note='Drawing fit; cutting data assumed. Confirm allowance before reaming.')
         if not explicit_threads:
             add('threads','Thread callouts / gauges',0,included=False,note='No thread intent is inferred from hole diameters. Drawing required for count, pitch, class and depth.')
         # Tooth flanks and roots are intentionally outside the checked milling
@@ -436,8 +487,7 @@ def make_route(data,check,model,tri,rates):
             row=add('od_grooving','External annular groove',0,'machine',
                     'T1' if round_stock else None,proof['tool'],included=False,
                     source='STEP surface and residual clearance proof',
-                    note='Required W0.6 radial OD blade with 16 mm reach and D12 holder. '
-                         'Exact R0 shoulder transitions become insert-nose radius; confirm drawing and cycle time.')
+                    note='Catalogue groove tool; confirm shoulder radius, holder, setup and cycle time.' if catalogue else 'Assumed radial OD blade; confirm dimensions and cycle time.')
             row['minutes']=None;row['conditional_minutes']=None
             row['time_source']='unestimated';row['required']=True;row['unestimated']=True
             row['basis']=proof
@@ -469,6 +519,54 @@ def make_route(data,check,model,tri,rates):
                       depth, basis=basis,
                       source='STEP geometry; assumed grooving rate',
                       note=('Measured full-ring relief; insert width, reach, engagement and cutting data require shop confirmation.'))
+        if catalogue:
+            for operation in ops:
+                name=operation.get('tool');named=tools.get(name,{})
+                kind=operation['type'];basis=operation['basis']
+                if name and not named.get('catalogue_id'):
+                    selected=None
+                    if kind=='turning':
+                        selected=choose('turning_insert')
+                        holder=choose('turning_holder')
+                        if not holder:selected=None
+                        if basis.get('bore_volume_mm3'):
+                            bore_data=check.get('internal_turning',{})
+                            minimum=2*bore_data.get('minimum_bore_radius_mm',0)
+                            reach=float(np.ptp(bore_data.get('profile_z_mm',[0,0])))
+                            bar=choose('boring_bar',bore=minimum,depth=reach)
+                            basis['boring_tool']=bar or 'tool to be chosen'
+                            if not bar:basis['tool_to_be_chosen']=True
+                        basis['turning_holder']=holder
+                    elif kind in ('id_grooving','od_grooving'):
+                        internal=kind=='id_grooving';width=basis.get('width_mm') or basis.get('insert_width_mm') or basis.get('tool_width_mm')
+                        reach=basis.get('reach_mm') or basis.get('depth_mm') or basis.get('radial_reach_mm') or operation.get('depth_mm')
+                        minimum=basis.get('minimum_entry_aperture_mm') if internal else None
+                        if width is not None and reach is not None:
+                            selected=choose('grooving',width=width,depth=reach,bore=minimum,internal=internal)
+                    elif kind=='threading':
+                        selected=choose('thread_turning',thread=basis.get('thread'),depth=operation.get('depth_mm'),internal=True)
+                    operation['tool']=selected
+                    if not selected:
+                        basis['tool_to_be_chosen']=True
+                        operation['note']='tool to be chosen'
+                        # Keep the existing assumed process budget, even when
+                        # inventory cannot establish the exact turning tool.
+                        operation['time_source']='assumed'
+                if operation.get('tool'):
+                    operation['catalogue_id']=tools[operation['tool']].get('catalogue_id')
+                    operation['title'] += ' / '+operation['tool']
+                if kind in ('roughing','milling','drilling') and operation.get('tool'):
+                    owned=[r for r in data['regions'] if r['id'] in operation['regions'] and r['cutter']==operation['tool']]
+                    needed=[r.get('needed_stickout_mm') for r in owned if r.get('needed_stickout_mm') is not None]
+                    if needed:
+                        basis['needed_stickout_mm']=max(needed)
+                        basis['maximum_stickout_mm']=tools[operation['tool']].get('stickout')
+                        basis['collet_size']=catalogue['machine']['collet_size']
+                        basis['needs_slim_nut']=any(r.get('needs_slim_nut') for r in owned)
+                        operation['title']+=f", stickout {max(needed):g} mm"
+                        if basis['needs_slim_nut']:
+                            operation['note']='needs the slim nut D28; matching slim chuck assembly required'
+            tool_ids={o['tool'] for o in ops if o['included'] and o.get('tool')}
         tooth_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in tooth_faces)
         add('deburring','Deburr and clean',rates['deburr']['fixed_min']+max(0,model['area_mm2']-tooth_area)/1000*rates['deburr']['min_per_1000_mm2'])
         masks=[{'face':f['face'],'reason':'Confirm fitted-bore mask from drawing'} for f in model['faces'] if f['type']=='Cylinder' and f.get('internal')][:3]
@@ -485,7 +583,7 @@ def make_route(data,check,model,tri,rates):
             estimate['unestimated_bulk_volume_mm3']=unestimated_bulk
             estimate['estimated_operations_scope']='Includes only non-tooth finished surfaces and listed handling; bulk stock separation allocated with gear cutting is unestimated.'
         estimate['indexing_assumption']='Setups count spindle orientations/chuckings. Radial orientations share one assumed index fixture: 3 min initial clamp plus 0.4 min each angle. Fixtures unverified.'
-        estimate['operation_hotspots']=[{'operation':o['id'],'region':o['title'],'setup':o['setup'] or 'bench','cutter':o['tool'] or 'handling','minutes':o['minutes'],'small_cutter':False} for o in sorted((o for o in ops if o['included']),key=lambda o:o['minutes']['nominal'],reverse=True)]
+        estimate['operation_hotspots']=[{'operation':o['id'],'region':o['title'],'setup':o['setup'] or 'bench','cutter':o['tool'] or 'handling','minutes':o['minutes'],'small_cutter':False} for o in sorted((o for o in ops if o['included']),key=lambda o:(o.get('minutes') or {}).get('nominal',0),reverse=True)]
         variant={'id':stock['id'],'stock':stock,'estimate':estimate,'route':ops,'selected':False};variants.append(variant);allroutes[stock['id']]=ops
     # A predominantly coaxial part belongs on a lathe first. Cost comparison
     # alone can otherwise choose box milling for short shafts and carriers.
@@ -495,7 +593,7 @@ def make_route(data,check,model,tri,rates):
             min(variants,key=lambda v:v['estimate']['minutes']['nominal']))
     chosen['selected']=True
     data['stock_variants']=variants;data['selected_stock_variant']=chosen['id'];data['stock']=dict(chosen['stock'],mass_kg=chosen['stock']['volume_mm3']*rates['density_kg_mm3']);data['estimate']=chosen['estimate'];data['route']=allroutes[chosen['id']]
-    data['process_tools']=list(tools.values())
+    data['process_tools']=[tool for tool in tools.values() if not rates.get('catalogue_only') or tool.get('catalogue_id')]
     data['stock_choice']=('Predominantly coaxial geometry selects the turning route; full one-part time includes all setup handling.'
                           if predominantly_round and round_variants else
                           'Lower nominal total for ONE part, including all operations and setup handling; ranges overlap, shop confirmation required.')
@@ -535,5 +633,5 @@ def make_route(data,check,model,tri,rates):
     if any('thread' in str(f.get('type',f.get('kind',''))).lower() for f in model.get('design_features',[])):
         data['drawing']['required_fields'].remove('thread callouts')
     for r in data['regions']:
-        related=[o for o in data['route'] if r['id'] in o['regions']];r['route_operations']=[o['id'] for o in related];r['minutes']=interval(sum(o['minutes']['nominal']/max(1,len(o['regions'])) for o in related),rates)
+        related=[o for o in data['route'] if r['id'] in o['regions']];r['route_operations']=[o['id'] for o in related];r['minutes']=interval(sum(o['minutes']['nominal']/max(1,len(o['regions'])) for o in related if o.get('minutes') is not None),rates)
     return data

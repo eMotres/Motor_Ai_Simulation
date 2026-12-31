@@ -255,7 +255,7 @@ def annotate_planar_recesses(issues, model):
                               'feature_kind': feature})
 
 
-def turning_residual_proof(issue, model, residual_points, triangles, face_ids):
+def turning_residual_proof(issue, model, residual_points, triangles, face_ids, catalogue=None, material="aluminium"):
     """Credit a full circular OD band only after radial blade/holder clearance."""
     if issue.get('kind') != 'swept_residual' or issue.get('diagnosis') != 'finite cutter, shank/holder or depth limit':
         return None
@@ -288,6 +288,17 @@ def turning_residual_proof(issue, model, residual_points, triangles, face_ids):
         # The holder's inner rim must remain outside the assumed stock radius.
         zbox = np.asarray(model['bbox_mm'], float)
         stock_radius = float(np.linalg.norm(triangles[:, :, :2], axis=2).max()) + 1.
+        if catalogue is not None:
+            from ..tool_selection import process_tool
+            from ..catalogue import label
+            needed=stock_radius-radius
+            row=process_tool(catalogue,material,'grooving',width=zface[1]-zface[0],depth=needed,internal=False)
+            if row is None:continue
+            return {'method':'Full circular OD band; catalogue width and reach match; no swept lathe geometry',
+                    'face_id':int(face['face']),'tool':label(row),'catalogue_id':row['id'],
+                    'insert_width_mm':row['groove_width_mm'],'radial_reach_mm':row['reach_mm'],
+                    'width_mm':zface[1]-zface[0],'depth_mm':needed,
+                    'target_radius_mm':radius,'target_z_range_mm':zface,'sample_count':int(len(points))}
         blade_reach, holder_radius = 16., 6.
         if zface[1] - zface[0] < .6 or radius + blade_reach - holder_radius < stock_radius + .1:
             continue

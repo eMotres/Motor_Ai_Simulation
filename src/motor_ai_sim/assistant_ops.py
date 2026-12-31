@@ -52,6 +52,7 @@ PAGE_RIGHT = "the same right as the page"
 
 OPERATIONS: tuple[Operation, ...] = (
     Operation("machining.parts", FILL, WORKS, PAGE_RIGHT, "the parts selected for machining", ("parts",), _lines("PUT /api/projects/{project_id}/machining/{model_id}/parts")),
+    Operation("machining.tools", FILL, WORKS, PAGE_RIGHT, "the company machining tools", ("catalogue", "revision"), _lines("PUT /api/projects/{project_id}/machining/tools")),
     Operation("machining.check", FILL, WORKS, PAGE_RIGHT, "request a machining check", ("version",), _lines("POST /api/projects/{project_id}/machining/{model_id}/check")),
     # ── works ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Operation("order_draft.create", FILL, WORKS, ORDERS_RIGHT, "a draft order from the BOM: a category, named parts, or everything that is not ordered yet",

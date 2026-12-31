@@ -166,3 +166,36 @@ def test_empty_extraction_with_eligible_design_is_failed_mapping(tmp_path):
     assert result["state"] == "failed"
     assert "no recognized one-solid components" in result["error"]
     assert not (out / model.name / "v0002" / "result.json").exists()
+
+
+def test_catalogue_revision_and_snapshot_follow_rechecks(tmp_path):
+    from motor_ai_sim.machining.catalogue import seed,digest
+    model,files,out=_fixture(tmp_path);calls=[]
+    def engine(step,destination,rates,**kwargs):
+        calls.append(kwargs['config']['catalogue'])
+        destination.mkdir();(destination/'scene.glb').write_bytes(b'glTF')
+        return {'verdict':'Can be made','issues':[]}
+    first=worker.process_model(model,files,out,engine,extractor=_extract)
+    assert first['catalogue_revision']==digest(seed())
+    assert first['catalogue_snapshot']==seed()
+    changed=seed();changed['tools'][0]['enabled']=False
+    atomic_json(out/'tools.json',{'revision':digest(changed),'catalogue':changed})
+    second=worker.process_model(model,files,out,engine,extractor=_extract)
+    assert len(calls)==4
+    assert second['catalogue_revision']==digest(changed)
+    assert second['catalogue_snapshot']==changed
+    part=read_json(out/model.name/'v0002'/'generations'/second['generation']/'parts'/part_id('Body')/'part.json')
+    assert part['catalogue_revision']==digest(changed) and part['catalogue_snapshot']==changed
+
+
+def test_catalogue_changed_during_check_cannot_publish_stale_generation(tmp_path):
+    from motor_ai_sim.machining.catalogue import seed,digest
+    model,files,out=_fixture(tmp_path)
+    def engine(step,destination,rates,**kwargs):
+        changed=seed();changed['tools'][0]['enabled']=False
+        atomic_json(out/'tools.json',{'revision':digest(changed),'catalogue':changed})
+        destination.mkdir();(destination/'scene.glb').write_bytes(b'glTF')
+        return {'verdict':'Can be made','issues':[]}
+    result=worker.process_model(model,files,out,engine,extractor=_extract)
+    assert result['state']=='failed' and 'inputs changed' in result['error']
+    assert not (out/model.name/'v0002'/'result.json').exists()

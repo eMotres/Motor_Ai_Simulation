@@ -49,6 +49,8 @@ def api(tmp_path, monkeypatch):
               "selection_sha256": canonical_hash({"Body": {"machined": True, "material": "aluminium"}}),
               "rates_sha256": canonical_hash(rates), "engine_sha256": engine_hash(),
               "parts": [{"id": key, "name": "Body", "state": "ready", "verdict": "Can be made"}]}
+    from motor_ai_sim.machining.catalogue import seed, digest
+    result["catalogue_revision"] = digest(seed())
     result["result_sha256"] = canonical_hash(result)
     atomic_json(dest / "result.json", result)
     atomic_json(dest / "state.json", {"state": "ready"})
@@ -304,3 +306,48 @@ def test_verdict_access_and_path_guards(api):
     assert client.get(prefix.replace("/v0002/", "/..%2Fv0002/")).status_code in {404, 422}
     assert not any(route.path.endswith("/review") for route in M.router.routes)
     assert client.post(prefix.replace("/v0002/verdict", "/v0002/review")).status_code in {404, 405}
+
+
+def test_tool_catalogue_company_revision_and_price_projection(api, monkeypatch):
+    client, root, _, _ = api
+    url = '/api/projects/p1/machining/tools'
+    admin = {'x-role': 'admin'}
+    initial = client.get(url, headers=admin).json()
+    initial['catalogue']['tools'][0]['price'] = 15
+    initial['catalogue']['tools'][0]['enabled'] = False
+    saved = client.put(url, headers=admin, json=initial)
+    assert saved.status_code == 200
+    assert saved.json()['revision'] != initial['revision']
+    assert client.put(url, headers=admin, json=initial).status_code == 409
+    reader = client.get(url).json()
+    assert reader['can_edit'] is False
+    assert 'price' not in reader['catalogue']['tools'][0]
+    assert client.put(url, json=reader).status_code == 403
+    from motor_ai_sim.machining.storage import read_json
+    assert read_json(root / 'tools.json')['revision'] == saved.json()['revision']
+    # Staleness is derived without racing worker-owned state.json.
+    assert client.get('/api/projects/p1/machining').json()['models'][0]['state'] == 'waiting'
+    assert client.get('/api/projects/p1/machining/prj-test/v0002/verdict').json()['state'] == 'waiting'
+
+
+def test_unknown_reader_is_read_only_and_get_does_not_write(api):
+    client, root, _, _ = api
+    row=client.get('/api/projects/p1/machining/tools').json()
+    assert row['can_edit'] is False
+    assert not (root/'tools.json').exists()
+
+
+def test_non_money_tool_editor_preserves_hidden_price(api, monkeypatch):
+    client, root, _, _ = api
+    monkeypatch.setattr(M.CAD, 'may_edit', lambda *_: True)
+    url = '/api/projects/p1/machining/tools'
+    row = client.get(url, headers={'x-role':'admin'}).json()
+    row['catalogue']['tools'][0]['price'] = 15
+    assert client.put(url, headers={'x-role':'admin'}, json=row).status_code == 200
+    row = client.get(url).json()
+    row['catalogue']['tools'][0]['enabled'] = False
+    assert client.put(url, json=row).status_code == 200
+    assert client.get(url, headers={'x-role':'admin'}).json()['catalogue']['tools'][0]['price'] == 15
+    row = client.get(url).json()
+    row['catalogue']['tools'][0]['price'] = 20
+    assert client.put(url, json=row).status_code == 403

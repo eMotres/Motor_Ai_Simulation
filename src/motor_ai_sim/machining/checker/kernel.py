@@ -24,6 +24,17 @@ class Cutter:
     holder_diameter: float = 16.
     long_reach: bool = False
     kind: str = 'endmill'
+    neck_diameter: float = 0.
+    reach: float = 0.
+    holder_steps: list = field(default_factory=list)
+    catalogue_id: str | None = None
+    collet_size: str | None = None
+    vc_m_min: float | None = None
+    fz_mm: float | None = None
+    teeth: int | None = None
+    cutting_source: str | None = None
+    overall_length: float | None = None
+    slim_holder_steps: list = field(default_factory=list)
 
     def __post_init__(self):
         if not math.isfinite(self.diameter) or self.diameter <= 0 or not 0 <= self.corner_radius <= self.diameter/2:
@@ -33,12 +44,31 @@ class Cutter:
         if not self.stickout: self.stickout = self.flute_length+5
         if any(not math.isfinite(x) or x<=0 for x in (self.flute_length,self.shank_diameter,self.stickout,self.holder_diameter)) or self.stickout < self.flute_length:
             raise ValueError('Invalid flute/stickout/holder dimensions')
+        if not self.reach: self.reach = self.flute_length
+        if not self.neck_diameter: self.neck_diameter = self.shank_diameter
+        if not self.holder_steps: self.holder_steps = [(self.holder_diameter, 0.)]
+        if self.reach < self.flute_length or self.reach > self.stickout:
+            raise ValueError('Invalid neck reach')
+        if any(not math.isfinite(d) or d <= 0 or not math.isfinite(z) or z < 0 for d,z in self.holder_steps):
+            raise ValueError('Invalid holder contour')
         if self.kind != 'endmill':
             raise ValueError('Only end mills are admitted to the swept-envelope solver')
 
 
 def default_cutters():
-    return [Cutter('D'+str(d),float(d)) for d in (10,6,4,3,2,1)]
+    from ..catalogue import seed, select_cutters
+    return select_cutters(seed(), 'aluminium')
+
+
+def fitting_pitch(triangles, frames, requested=.05, margin=0., budget=8_000_000):
+    # Finest 0.001 mm increment fitting every setup, capped at .3.
+    if not 0 < requested <= .3: raise ValueError('Invalid reach grid pitch')
+    points = np.asarray(triangles).reshape(-1,3)
+    bounds = [np.ptp(points @ f.T, axis=0)[:2] for f in frames]
+    for pitch in [requested] + [n/1000 for n in range(math.floor(requested*1000)+1,301)]:
+        if all(int(np.prod(np.ceil((span+2*margin)/pitch).astype(np.int64)+3)) <= budget for span in bounds):
+            return pitch
+    raise ValueError('Setup cannot fit the cell budget at 0.3 mm')
 
 
 def basis(direction):
@@ -168,11 +198,18 @@ def cutter_envelope(grid,tool,stock_allowance=1.):
     for r,z in layers:
         np.maximum(tip,grid.height_dilation(r)-z,out=tip)
     span=grid.top-grid.bottom+2*stock_allowance
-    if tool.flute_length<span:
-        np.maximum(tip,grid.height_dilation(tool.shank_diameter/2)-tool.flute_length,out=tip)
-    if tool.stickout<span:
-        np.maximum(tip,grid.height_dilation(tool.holder_diameter/2)-tool.stickout,out=tip)
-    depth_limit=tool.flute_length if tool.long_reach else min(tool.flute_length,8*tool.diameter)
+    depth_limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
+    floor=grid.top+stock_allowance-depth_limit
+    # A height dilation cannot exceed grid.top. Do not construct a map whose
+    # entire envelope is already dominated by the explicit depth floor.
+    if tool.flute_length<span and grid.top-tool.flute_length>floor:
+        np.maximum(tip,grid.height_dilation(tool.neck_diameter/2)-tool.flute_length,out=tip)
+    if tool.reach<span and grid.top-tool.reach>floor:
+        np.maximum(tip,grid.height_dilation(tool.shank_diameter/2)-tool.reach,out=tip)
+    for diameter, offset in tool.holder_steps:
+        if tool.stickout+offset<span and grid.top-tool.stickout-offset+(1. if tool.catalogue_id else 0.)>floor:
+            np.maximum(tip,grid.height_dilation(diameter/2)-tool.stickout-offset+(1. if tool.catalogue_id else 0.),out=tip)
+    depth_limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
     np.maximum(tip,grid.top+stock_allowance-depth_limit,out=tip)
     swept=np.full_like(h,np.inf)
     for r,z in layers:
@@ -188,7 +225,7 @@ def incremental_envelope(grid,tool,incumbent,stock_allowance=1.):
     Padding includes both the cutter-centre offset and the largest collision
     radius, so no collision obstacle influencing the retained crop is omitted.
     """
-    limit=tool.flute_length if tool.long_reach else min(tool.flute_length,8*tool.diameter)
+    limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
     floor=grid.top+stock_allowance-limit
     possible=incumbent>floor
     ys=np.flatnonzero(possible.any(axis=1));xs=np.flatnonzero(possible.any(axis=0))

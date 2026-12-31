@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-PURCHASED = re.compile(r"screw|bolt|nut|bearing(?![_ ]*cap)|connector|board|resistor|washer|fastener|dowel|(?:^|[_ ]+)pin\b|magnet(?![_ ]*carrier)|coil|insulat|laminat|pcb|capacitor|diode|wire|winding|stator(?![_ ]*holder)|(?:^|[_ ]+)rotor(?![_ ]*hub)|sheet|core|encoder[_ ]ring\b(?![_ ]*carrier)|ring_gap|gap[_ ]pad|spring|^ring$|(?:^|[_ ])(?:iso|din)\b|^R_\d|^C_\d|^L_\d|^SOT|^SOIC|^WQFN|^TSSOP|^HTQFP|^WSON|^PG-|^D_S|^LED_|^Crystal_|^Molex_|^CONN-|^app_tmp|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+PURCHASED = re.compile(r"(?:^|[ _-])(?:o[ _-]?rings?|seals?|inserts?)(?:$|[ _-])|shaft[ _-]*seal|screw|bolt|nut|bearing(?![_ ]*cap)|connector|board|resistor|washer|fastener|dowel|(?:^|[_ ]+)pin\b|magnet(?![_ ]*carrier)|coil|insulat|laminat|pcb|capacitor|diode|wire|winding|stator(?![_ ]*holder)|(?:^|[_ ]+)rotor(?![_ ]*hub)|sheet|core|encoder[_ ]ring\b(?![_ ]*carrier)|ring_gap|gap[_ ]pad|spring|^ring$|(?:^|[_ ])(?:iso|din)\b|^R_\d|^C_\d|^L_\d|^SOT|^SOIC|^WQFN|^TSSOP|^HTQFP|^WSON|^PG-|^D_S|^LED_|^Crystal_|^Molex_|^CONN-|^app_tmp|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 METALS = re.compile(r"alumin|aluminium|steel|stainless|6061|bronze|brass|titanium", re.I)
 OWN_SHAPE = re.compile(r"shaft|holder|heatsink|heat sink|housing|carrier|sun|planet|hub|clamp|cover|cap|cheek|plate|tube|gear", re.I)
 
@@ -42,7 +42,7 @@ def normalize(value: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(value, dict): return {}
     if len(value) > 500:
         return {}
-    return {str(k): {"machined": v.get("machined") is True, "material": str(v.get("material") or "")[:120],
+    return {str(k): {"machined": v.get("machined") is True and not PURCHASED.search(str(k)), "material": str(v.get("material") or "")[:120],
                      "material_given": bool(str(v.get("material") or "").strip())}
             for k, v in value.items() if valid_name(k) and isinstance(v, dict)}
 

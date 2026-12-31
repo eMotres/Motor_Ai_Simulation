@@ -33,14 +33,14 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
     upper=upper.reshape(shape[1],shape[0]);lower=lower.reshape(shape[1],shape[0])
     # First/last infinity is the space outside the finite solid, clipped to stock.
     planes=[np.full_like(lower,lo[2])]+[a for a in hits]+[np.full_like(lower,np.inf)]
-    bin_pitch=.5;bin_shape=np.ceil((hi-lo)/bin_pitch).astype(int)+1
+    bin_pitch=max(.5,float(np.max(hi-lo))/240) if pitch>.050001 else .5;bin_shape=np.ceil((hi-lo)/bin_pitch).astype(int)+1
     bins=np.zeros(tuple(bin_shape),float)
     minimum=np.full((bins.size,3),np.inf,np.float32)
     maximum=np.full((bins.size,3),-np.inf,np.float32)
     representative=np.zeros((bins.size,3),np.float32)
     sample_count=0; raw_volume=0.;cloud=[];cloud_count=0
     # Quantisation skin is separately reported, not called a manufacturing defect.
-    skin=.075
+    skin=(.075 if pitch<=.050001 else max(.075,1.5*pitch))
     skin_volume=0.
     for a,b in zip(planes[0::2],planes[1::2]):
         start=np.maximum(a,lower);end=np.minimum(np.minimum(b,upper),hi[2])
@@ -100,7 +100,7 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
                         'bbox_mm':[mn.tolist(),mx.tolist()],
                         'point_mm':representative[keys[np.argmax(bins.ravel()[keys])]].tolist(),
                         'bbox_center_mm':((mn+mx)/2).tolist(),'size_mm':(mx-mn).tolist(),
-                        'evidence':'0.05 mm XY dexels and <= pitch axial quadrature',
+                        'evidence':f'{pitch:g} mm XY dexels and <= pitch axial quadrature',
                         'merge_distance_mm':bin_pitch})
     return {'volume_mm3':float(bins.sum()),'raw_discrete_volume_mm3':raw_volume,
             'uncertain_skin_volume_mm3':skin_volume,'regions':regions,

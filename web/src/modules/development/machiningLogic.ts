@@ -44,6 +44,7 @@ export function combineAdjacentOperations<T extends {id:string; title:string; ty
 }
 export function toolName(raw?: string, labels: {drill?:string; endMill?:string; turningTool?:string; countersink?:string; tap?:string; groovingBlade?:string; internalGroovingTool?:string; externalGroovingTool?:string} = {}): string {
   if (!raw) return '—';
+  if (/, D[0-9]/.test(raw)) return raw;
   const size=raw.match(/(?:DRILL|END_MILL|MILL)[_ ]?(?:D)?(\d+(?:\.\d+)?)/i)?.[1];
   const bullnose=raw.match(/^D(\d+(?:\.\d+)?)_R(\d+(?:\.\d+)?)_BULL$/i);
   if (bullnose) return `${labels.endMill ?? 'End mill'} ${bullnose[1]} mm / R${bullnose[2]}`;
@@ -70,7 +71,7 @@ export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'err
   if (/^(could not be checked|calculation failed)/i.test(raw)) return {kind:'unchecked',count:0};
   if (/^gear: teeth are cut on a gear machine/i.test(raw)) return {kind:'neutral',count:0};
   if (/^(not|cannot)/i.test(raw)) return {kind:'error',count};
-  if (/^needs/i.test(raw)) return {kind:'small',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
+  if (/^needs/i.test(raw)) return {kind:'small',count,tool:/^needs a small cutter:/i.test(raw) ? raw.replace(/^needs a small cutter:\s*/i,'') : raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
   if (/^(check|look|gear-cutting process review)/i.test(raw) || count) return {kind:'warning',count};
   if (/^(ready|can be made)/i.test(raw)) return {kind:'success',count:0};
   return {kind:'unknown',count};

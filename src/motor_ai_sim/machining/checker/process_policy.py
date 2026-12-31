@@ -4,6 +4,15 @@ import numpy as np
 from .internal_turning import assess_internal_turning
 from .process_geometry import setup_candidates
 
+def below_resolution(issue,pitch):
+    if pitch<=.050001:return False
+    sizes=issue.get('size_mm',[])
+    if not sizes and issue.get('bbox_mm'):sizes=np.ptp(np.array(issue['bbox_mm']),axis=0).tolist()
+    if issue.get('length_mm') is not None:sizes=[*sizes,issue['length_mm']]
+    positive=[v for v in sizes if v>0]
+    return bool(positive and min(positive)<2*pitch) or (0<issue.get('area_mm2',0)<(2*pitch)**2)
+
+
 def rebuild_strategy(result,model,samples):
     ps,ns,fs,areas,chosen,owner=samples;tools=result['process_tools'];stock=np.array(result['input']['stock_bbox_mm']);volume=max(0,float(np.prod(stock[1]-stock[0]))-model['volume_mm3'])
     total=float(areas[chosen>=0].sum());rows=[];small=[]
@@ -31,11 +40,11 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
     for fid in sorted(set(d['face'] for d in result['drill_options'])):
         options=[d for d in result['drill_options'] if d['face']==fid];drill=min(options,key=lambda d:d['total_tip_depth_mm'])
         name=drill['tool'];ti=next((i for i,t in enumerate(tools) if t['name']==name),None)
-        if ti is None:ti=len(tools);tools.append({'name':name,'diameter':drill['diameter_mm'],'kind':'drill','corner_radius':0.,'source':'geometry-sized drill/ream operation; shop tooling and thread callout required'})
+        if ti is None:ti=len(tools);tools.append(drill.get('tool_record') or {'name':name,'diameter':drill['diameter_mm'],'kind':'drill','corner_radius':0.,'source':'geometry-sized drill/ream operation; shop tooling and thread callout required'})
         si=next(i for i,s in enumerate(result['setups']) if s['id']==drill['setup']);mask=fs==fid;chosen[mask]=ti;owner[mask]=si
         selected.append(dict(drill,selected=True,source='calculated cylinder and entry; process/tool availability assumed'))
         f=byface[fid];axis=np.array(f['axis']);origin=np.array(f['axis_origin_mm']);lo,hi=f['axial_range_mm']
-        for cone in model['faces']:
+        for cone in ([] if result.get('catalogue_only') else model['faces']):
             if cone['type']!='Cone' or abs(np.dot(cone['axis'],axis))<.99999 or np.linalg.norm(np.cross(np.array(cone['axis_origin_mm'])-origin,axis))>.001:continue
             if abs(abs(cone.get('semi_angle_rad',0))-np.pi/4)>.001:continue
             tri=triangles[face_ids==cone['face']];q=tri-origin;z=q@axis;rad=np.linalg.norm(q-z[:,:,None]*axis,axis=2)
@@ -69,12 +78,14 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
             chosen[mask]=ti;owner[mask]=si
     if setups is not None:
         from .bullnose import bullnose_contacts
-        mask,side,evidence=bullnose_contacts(model,setups,samples)
-        if mask.any():
-            ti=len(tools);tools.append({'name':'D4_R1_BULL','diameter':4.,'corner_radius':1.,'kind':'endmill','flute_length':32.,'stickout':37.,'shank_diameter':4.,'holder_diameter':16.,'source':'named assumed bull-nose tool, true profile contact checked'})
+        from .kernel import Cutter
+        result['bullnose_evidence']=[]
+        for ti,t in enumerate(tools):
+            if t.get('kind','endmill')!='endmill' or t.get('diameter')!=4 or t.get('corner_radius')!=1:continue
+            mask,side,evidence=bullnose_contacts(model,setups,samples,Cutter(**t))
             chosen[mask]=ti;owner[mask]=side[mask]
-        result['bullnose_evidence']=evidence
-    turning=assess_internal_turning(model,triangles,face_ids);result['internal_turning']=turning
+            result['bullnose_evidence'] += [dict(e,tool=t['name']) for e in evidence]
+    turning=assess_internal_turning(model,triangles,face_ids,catalogue=result.get('catalogue_snapshot'),material=result['input']['material']);result['internal_turning']=turning
     # Exact evidence remains a refusal. Small numerical components only warn;
     # their volumes are retained, never silently zeroed or called makeable.
     hard=[];small=[];noise=[]
@@ -82,6 +93,10 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
         x=dict(issue)
         point=np.array(x['point_mm'])
         if any(np.linalg.norm(point[:2]-h['origin_mm'][:2])<=h['radius_mm']+.15 and h['z_range_mm'][0]-.15<=point[2]<=h['z_range_mm'][1]+.15 for h in threads):continue
+        pitch=result['resolution']['reach_grid_mm']
+        if below_resolution(x,pitch):
+            x.update(severity='note',reason='not judged at this resolution',kind='resolution_limit')
+            small.append(x);continue
         if x['kind']=='sharp_concave_edge':x['severity']='refuse';hard.append(x)
         elif x['kind']=='swept_residual' and x.get('volume_mm3',1)<.001 and max(x.get('size_mm',[1]))<=.10001:
             noise.append(dict(x,reason='At most 0.1 mm extent and below 0.001 mm3: isolated sampling speck; retained numerically, not a feature verdict'))
@@ -103,6 +118,33 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
     result['resolution']['component_reporting_floor_mm3']=1.
     result['resolution']['component_reporting_note']='A reporting threshold, not a geometric resolution or proof of reach. Exact R0 remains refused regardless of volume.'
     rebuild_strategy(result,model,samples)
+    if setups is not None and result.get('catalogue_only'):
+        from ..tool_selection import needed_stickout,contact_tips
+        from .kernel import Cutter
+        from dataclasses import fields
+        allowed={f.name for f in fields(Cutter)}
+        previous_grid=None
+        for row in result['strategy']:
+            ti=next(i for i,t in enumerate(tools) if t['name']==row['cutter'])
+            si=next(i for i,s in enumerate(setups) if s['id']==row['setup'])
+            if previous_grid is not None and previous_grid is not setups[si]['grid']:previous_grid.dilation_cache.clear()
+            previous_grid=setups[si]['grid']
+            tool=tools[ti];mask=(owner==si)&(chosen==ti)
+            if tool.get('kind','endmill')=='endmill' and tool.get('catalogue_id'):
+                cutter=Cutter(**{k:v for k,v in tool.items() if k in allowed})
+                tips=contact_tips(setups[si]['grid'],ps[mask],ns[mask],cutter)
+                standard=needed_stickout(setups[si]['grid'],tips,cutter)
+                slim=bool(cutter.slim_holder_steps and (standard>cutter.stickout or
+                          np.any(setups[si].get('holding',{}).get(ti,np.zeros(len(ps),bool))[mask])))
+                needed=needed_stickout(setups[si]['grid'],tips,cutter,cutter.slim_holder_steps) if slim else standard
+                row.update(needed_stickout_mm=round(needed,3),maximum_stickout_mm=cutter.stickout,
+                           collet_size=cutter.collet_size,needs_slim_nut=slim)
+            elif tool.get('kind')=='drill':
+                evidence=[d for d in selected if d['tool']==row['cutter'] and d['setup']==row['setup']]
+                if evidence:row.update(needed_stickout_mm=max(d.get('needed_stickout_mm',0) for d in evidence),
+                    collet_size=evidence[0].get('collet_size'),needs_slim_nut=any(d.get('needs_slim_nut') for d in evidence))
+    if setups is not None:
+        for setup in setups:setup['grid'].dilation_cache.clear()
     if hard:result['verdict']=f'not makeable: {len(hard)} places'
     elif turning['required'] and turning['credited']:result['verdict']='only by internal turning'
     elif threads:result['verdict']=f'check: {len(small)+len(threads)} places (thread callouts required)'

@@ -196,7 +196,7 @@ def _current_state(models: Path, out: Path, job: Job) -> Optional[Dict[str, Any]
         if (digest is not None and manifest.get("assembly_sha256") == digest
                 and manifest.get("model_sha256") == hashlib.sha256(source.read_bytes()).hexdigest()
                 and manifest.get("files") == {} and manifest.get("schema") == SC.FILES_SCHEMA
-                and manifest.get("program") == SC.PINNED_VERSION
+                and SC.same_program(manifest.get("program"))
                 and manifest.get("parameters") == (job.parameters or {})):
             return rec
     except (OSError, ValueError, TypeError):
@@ -353,7 +353,7 @@ def _reuse_prior(out: Path, model: str, version: str, source_sha: str, config: s
         except (OSError, ValueError, TypeError):
             continue
         if (not isinstance(manifest, dict) or not isinstance(state, dict) or state.get("state") != "done"
-                or manifest.get("schema") != SC.FILES_SCHEMA or manifest.get("program") != program
+                or manifest.get("schema") != SC.FILES_SCHEMA or not SC.same_program(manifest.get("program"), program)
                 or manifest.get("model_sha256") != source_sha
                 or manifest.get("parameters") != expected_parameters
                 or (state.get("parameters") or {}) != expected_parameters):
@@ -420,7 +420,7 @@ def build_one(models: Path, out: Path, model: str, version: str, config: str = "
                 current_assembly_sha = assembly_sha_for(source)
                 if (current_assembly_sha is None or manifest.get("assembly_sha256") != current_assembly_sha
                         or manifest.get("model_sha256") != hashlib.sha256(source.read_bytes()).hexdigest()
-                        or manifest.get("schema") != SC.FILES_SCHEMA or manifest.get("program") != SC.PINNED_VERSION
+                        or manifest.get("schema") != SC.FILES_SCHEMA or not SC.same_program(manifest.get("program"))
                         or manifest.get("parameters") != (parameters or {}) or manifest.get("files") != {}
                         or {item.name for item in done.iterdir()} != {"manifest.json"}):
                     raise ValueError("empty manifest does not match stored pins")
@@ -460,7 +460,7 @@ def packed_file(out: Path, model: str, version: str, model_sha256: str, program:
     except ValueError:
         return None
     rec, path = _pack_record(out, model, version), d / "open.sc"
-    if (rec.get("state") != "done" or rec.get("model_sha256") != model_sha256 or rec.get("program") != program
+    if (rec.get("state") != "done" or rec.get("model_sha256") != model_sha256 or not SC.same_program(rec.get("program"), program)
             or not isinstance(rec.get("sha256"), str) or (d / "open.json").is_symlink() or path.is_symlink() or not path.is_file()):
         return None
     return path, rec["sha256"], str(rec.get("name") or "")
@@ -523,7 +523,7 @@ def _reuse_open(out: Path, model: str, version: str, source_sha: str,
         except (OSError, ValueError, TypeError):
             continue
         if (not isinstance(record, dict) or record.get("state") != "done"
-                or record.get("model_sha256") != source_sha or record.get("program") != program
+                or record.get("model_sha256") != source_sha or not SC.same_program(record.get("program"), program)
                 or not _verified_file(prior / "open.sc", record)):
             continue
         try:

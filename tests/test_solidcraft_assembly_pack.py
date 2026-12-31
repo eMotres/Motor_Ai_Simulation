@@ -154,7 +154,7 @@ def test_whole_manifest_uses_verified_snapshot_and_linked_command(tmp_path, monk
         commands.extend(json.loads(Path(script).read_text())['commands'])
         Path(commands[-1]['params']['path']).write_bytes(b'packed linked bodies')
     monkeypatch.setattr(B, 'export', fake_export)
-    monkeypatch.setattr(B.SC, 'version', lambda cli: '0.75.0')
+    monkeypatch.setattr(B.SC, 'version', lambda cli: '0.78.0')
     record = B.pack_whole(str(source), str(out), str(models), 'prj-root', 'v0001.sc')
     assert record['pins'] == [{k: record['pins'][0][k] for k in ('project_id', 'model_id', 'version', 'sha256', 'assembly_sha256')}]
     assert record['pins'][0]['version'] == 1
@@ -231,7 +231,7 @@ def test_whole_queue_publishes_once_and_keeps_two_newest(tmp_path, monkeypatch):
         (target / 'whole.sc').write_bytes(b'packed')
         (target / 'whole.json').write_text(json.dumps({'source_sha256': 'a' * 64, 'assembly_sha256': 'b' * 64,
                                                       'pins': [], 'sha256': hashlib.sha256(b'packed').hexdigest(),
-                                                      'program': '0.75.0', 'packing_revision': 2}))
+                                                      'program': '0.78.0', 'packing_revision': 2}))
         return 0, ''
     monkeypatch.setattr(Q, '_run', fake_run)
     for version in (1, 2, 3):

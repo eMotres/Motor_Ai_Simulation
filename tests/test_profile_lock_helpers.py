@@ -71,3 +71,22 @@ def test_formulas_are_named_for_the_page():
     doc = sheet(area="(2.5) mm", rough="1e-3", twice="2 * 1.5 mm", turn="360 deg / 12", tilt="9 mm / sin(15 deg)")
     doc["params"].append({"name": "step", "expr": "coil_gap", "unit": "cm"})
     assert P.formula_names(doc) == ["coil_end", "coil_w", "foot_x", "foot_y", "leg_y", "step", "tilt"]
+
+
+def test_the_marks_of_a_newer_program_are_no_change_of_the_profile():
+    from motor_ai_sim.cad import solidcraft
+    assert P.OLD_FILE_MARKS == solidcraft.OLD_FILE_MARKS
+
+    def marked(value, **over):
+        doc = design(**over)
+        doc["features"][0]["guessed_side_names"] = value
+        doc["features"][1]["extent"]["to_guessed_end"] = value
+        return doc
+    model = {"id": "one"}
+    assert P.compare(model, design(), marked(True))["changes"] == []
+    assert P.compare(model, marked(True), design())["changes"] == []
+    assert P.compare(model, design(), marked("2 mm"))["changes"] != []                       # only true is a mark
+    assert [r["key"] for r in P.compare(model, design(), marked(True, tooth_width="5 mm"))["changes"]] == ["tooth_width"]
+    moved = marked(True)
+    moved["features"][1]["extent"]["start_offset"] = "1 mm"
+    assert P.compare(model, design(), moved)["changes"] != []

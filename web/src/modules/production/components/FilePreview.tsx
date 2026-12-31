@@ -3,12 +3,15 @@
  * (owner 2026-10-18).  Shared by the Assembly step panel and the Tooling tab.  The files need the session header, so they are
  * fetched as typed blobs.
  */
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Box, Button, Paper, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { downloadFile, fileObjectUrl, openFileInNewWindow } from '../api';
 import { extOf, IMAGE_EXT } from '../helpers';
 import type { DocumentRec, ProdCtx } from '../types';
+import { isFramed } from '../../../lib/framed';
+
+const PdfPages = lazy(() => import('./PdfPages'));
 
 
 /** One drawing / document shown IN the page (owner 2026-10-18: "show the content of these files on the page, so
@@ -40,7 +43,9 @@ export const DocPreview: React.FC<{ ctx: ProdCtx; doc: Pick<DocumentRec, 'file_i
           {t('process.downloadFile', 'Download')}</Button>
       </Box>
       {kind === 'pdf' && (url
-        ? <Box component="iframe" src={`${url}#view=FitH&navpanes=0&pagemode=none`} title={doc.name} sx={{ display: 'block', width: '100%', height: { xs: 360, md: 560 }, border: 0, bgcolor: '#fff' }} />
+        ? isFramed()
+          ? <Suspense fallback={<Typography sx={{ fontSize: 11, color: 'var(--text-4)', p: 1.5 }}>…</Typography>}><PdfPages url={url} title={doc.name} onError={onError} /></Suspense>
+          : <Box component="iframe" src={`${url}#view=FitH&navpanes=0&pagemode=none`} title={doc.name} sx={{ display: 'block', width: '100%', height: { xs: 360, md: 560 }, border: 0, bgcolor: '#fff' }} />
         : <Typography sx={{ fontSize: 11, color: 'var(--text-4)', p: 1.5 }}>…</Typography>)}
       {kind === 'image' && url && <Box component="img" src={url} alt={doc.name} sx={{ display: 'block', maxWidth: '100%', maxHeight: 560, mx: 'auto', bgcolor: '#fff' }} />}
     </Paper>

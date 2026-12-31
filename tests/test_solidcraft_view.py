@@ -114,7 +114,7 @@ def test_not_a_glb():
 FAKE_CLI = """import sys, pathlib
 a = sys.argv[1:]
 if a == ["--version"]:
-    print("solidcraft-cli 0.75.0"); sys.exit()
+    print("solidcraft-cli 0.78.0"); sys.exit()
 if "bad" in pathlib.Path(a[a.index("--in") + 1]).read_text():
     print("a step failed", file=sys.stderr); sys.exit(1)
 here = pathlib.Path(__file__).parent
@@ -159,7 +159,7 @@ def test_the_files_of_a_model_and_nothing_after_a_failure(tmp_path):
     cli = "%s %s" % (sys.executable, tmp_path / "cli.py")
     man = B.build(str(tmp_path / "m.json"), str(tmp_path / "out"), cli=cli)
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["manifest.json", "model.step", "view.glb"]
-    assert (man["bodies"], man["program"], sorted(man["files"])) == (3, "0.75.0", ["model.step", "view.glb"])
+    assert (man["bodies"], man["program"], sorted(man["files"])) == (3, "0.78.0", ["model.step", "view.glb"])
     with pytest.raises(SC.SolidCraftError):
         B.build(str(tmp_path / "bad.json"), str(tmp_path / "none"), cli=cli)
     assert not (tmp_path / "none").exists()

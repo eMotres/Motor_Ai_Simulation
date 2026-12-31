@@ -17,7 +17,7 @@ import { watchEditorWindows } from './editorWindows';
 import { createDesignTracker, revisionKey } from './designFingerprint';
 import type { ModelParameter, ParameterGraph } from './parameterLogic';
 
-const EDITOR = '/cad-editor/0.75.0/';
+const EDITOR = '/cad-editor/0.78.0/';
 const MODEL_WORK_MS = 900_000;
 /** The look at the revision every second: a late answer is left, the next look asks again. */
 const POLL_MS = 8_000;

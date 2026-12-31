@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renewKeptEditor } from '../keptEditor.ts';
 
-const E = '/cad-editor/0.75.0/', AT = `https://a.test${E}index.html`;
+const E = '/cad-editor/0.78.0/', AT = `https://a.test${E}index.html`;
 const browser = (rows) => {
   const all = new Map(Object.entries(rows));
   return { all, keys: async () => [...all.keys()], open: async (name) => ({
@@ -12,7 +12,7 @@ const browser = (rows) => {
     put: async (q, r) => { all.get(name).set(q.url, r); } }) };
 };
 const page = (text, headers = {}) => new Response(text, { headers });
-const NAME = `solidcraft-app ${E} 0.75.0-x`;
+const NAME = `solidcraft-app ${E} 0.78.0-x`;
 
 test('a kept page with the old refusal becomes the page of the server', async () => {
   const b = browser({ [NAME]: new Map([[AT, page('one', { 'x-frame-options': 'SAMEORIGIN' })]]) });

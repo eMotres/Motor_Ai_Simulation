@@ -24,7 +24,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim.cad import solidcraft as SC
 from motor_ai_sim.cad import solidcraft_view as V
@@ -143,11 +143,23 @@ def _without_empty(value: Any) -> Any:
     return [_without_empty(item) for item in value] if isinstance(value, list) else value
 
 
+def _formats(design: Dict[str, Any]) -> List[Tuple[str, int]]:
+    """("solidcraft", 104) of "solidcraft/104", first the design, then its drawing sheets; -1 where the number is not said."""
+    rows = [design, *(sheet for sheet in design.get("drawings") or () if isinstance(sheet, dict))]
+    return [(name, int(number) if number.isdigit() else -1) for name, _, number in (str(row.get("format") or "").partition("/") for row in rows)]
+
+
+def _without_formats(design: Dict[str, Any]) -> Dict[str, Any]:
+    sheets = design.get("drawings")
+    return {**design, "format": "", **({"drawings": [{**s, "format": ""} if isinstance(s, dict) else s for s in sheets]} if isinstance(sheets, list) else {})}
+
+
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     """Is the design inside the packed file the stored one?  Some things may differ: the name, which the program takes from the file,
     the place of imported solids, components, meshes and drawing sheets, which stand beside the design and not inside it, and the last
     digits of a mesh colour, which the program keeps in single precision.  So may empty lists and objects, written out or left away, and
-    the list of a step's own parameters where the stored step has none."""
+    the list of a step's own parameters where the stored step has none, a newer number of the file format, and the marks a newer program
+    puts on steps saved by an older one."""
     with zipfile.ZipFile(packed) as z:
         inside = json.loads(z.read("document.json"))
         for step in inside.get("features") or ():
@@ -174,7 +186,11 @@ def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     for mine, theirs in zip(stored.get("features") or (), inside.get("features") or ()):
         if isinstance(mine, dict) and isinstance(theirs, dict) and "param_names" not in mine and not taken & set(theirs.get("param_names") or ()):
             theirs.pop("param_names", None)        # the program gives a step without names of its own the next free ones
-    return _without_empty(_with_single_colors({**inside, "name": ""})) == _without_empty(_with_single_colors({**stored, "name": ""}))
+    mine, theirs = _formats(stored), _formats(inside)
+    if len(mine) != len(theirs) or any(a != b if a[0] != b[0] else b[1] < a[1] for a, b in zip(mine, theirs)):
+        return False                           # another kind of file, or one of an older program
+    plain = lambda design: _without_empty(_with_single_colors({**_without_formats(SC.without_old_file_marks(design)), "name": ""}))
+    return plain(inside) == plain(stored)
 
 
 def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:

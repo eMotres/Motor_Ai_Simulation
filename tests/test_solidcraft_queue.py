@@ -250,6 +250,8 @@ def test_the_newest_design_is_packed_once_beside_its_files(store, capsys, monkey
     sha = hashlib.sha256(DESIGN.encode()).hexdigest()
     path, held, own = Q.packed_file(out, "m1", "v0001.sc", sha, "0.78.0")
     assert hashlib.sha256(path.read_bytes()).hexdigest() == held
+    assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0") is None                 # a newer copy is not given to an older program
+    assert Q.SC.same_program("0.75.0") and not Q.SC.same_program("0.74.0") and not Q.SC.same_program(None) and not Q.SC.same_program("0.78.0", "0.75.0")
     assert Q.packed_file(out, "m1", "v0001.sc", "0" * 64, "0.78.0") is None          # another design
     assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.76.0") is None               # another program than the editor's
     assert Q.packed_file(out, "m1", "v0002.sc", sha, "0.78.0") is None and Q.packed_file(out, "..", "v0001.sc", sha, "0.78.0") is None

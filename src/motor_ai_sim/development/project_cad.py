@@ -639,7 +639,7 @@ def _whole_version(request: Request, project_id: str, model_id: str, number: int
         normalized = [{"project_id": x.get("project_id"), "model_id": x.get("model_id"), "version": x.get("version"),
                        "sha256": x.get("sha256"), "assembly_sha256": x.get("assembly_sha256")}
                       for x in recorded_pins] if isinstance(recorded_pins, list) else None
-        if (normalized != pinned or record.get("program") != CE.PINNED_VERSION or
+        if (normalized != pinned or not CE.solidcraft_queue.SC.same_program(record.get("program")) or
                 record.get("packing_revision") != CE.solidcraft_queue.SC.WHOLE_PACKING_REVISION):
             raise ValueError
         if record.get("assembly_sha256") != meta.get("assembly_sha256") or record.get("source_sha256") != source_sha:
@@ -780,7 +780,7 @@ def files_state(p: Path, model_id: str, number: int) -> dict:
                         or manifest.get("model_sha256") != _digest(source)
                         or manifest.get("model_sha256") != CE._meta(source).get("sha256")
                         or manifest.get("schema") != CE.solidcraft_queue.SC.FILES_SCHEMA
-                        or manifest.get("program") != CE.solidcraft_queue.SC.PINNED_VERSION
+                        or not CE.solidcraft_queue.SC.same_program(manifest.get("program"))
                         or manifest.get("parameters") != (job[3] if len(job) > 3 else {})
                         or manifest.get("files") != {}):
                     raise ValueError("empty manifest mismatch")

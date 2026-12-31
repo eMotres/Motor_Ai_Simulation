@@ -143,10 +143,15 @@ def _without_empty(value: Any) -> Any:
     return [_without_empty(item) for item in value] if isinstance(value, list) else value
 
 
-def _format_number(design: Dict[str, Any]) -> int:
-    """104 of "solidcraft/104"; -1 where the design does not say it."""
-    name, _, number = str(design.get("format") or "").partition("/")
-    return int(number) if name == "solidcraft" and number.isdigit() else -1
+def _formats(design: Dict[str, Any]) -> List[Tuple[str, int]]:
+    """("solidcraft", 104) of "solidcraft/104", first the design, then its drawing sheets; -1 where the number is not said."""
+    rows = [design, *(sheet for sheet in design.get("drawings") or () if isinstance(sheet, dict))]
+    return [(name, int(number) if number.isdigit() else -1) for name, _, number in (str(row.get("format") or "").partition("/") for row in rows)]
+
+
+def _without_formats(design: Dict[str, Any]) -> Dict[str, Any]:
+    sheets = design.get("drawings")
+    return {**design, "format": "", **({"drawings": [{**s, "format": ""} if isinstance(s, dict) else s for s in sheets]} if isinstance(sheets, list) else {})}
 
 
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
@@ -181,9 +186,10 @@ def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     for mine, theirs in zip(stored.get("features") or (), inside.get("features") or ()):
         if isinstance(mine, dict) and isinstance(theirs, dict) and "param_names" not in mine and not taken & set(theirs.get("param_names") or ()):
             theirs.pop("param_names", None)        # the program gives a step without names of its own the next free ones
-    if _format_number(inside) < _format_number(stored):
-        return False                           # an older program cannot hold a newer design
-    plain = lambda design: _without_empty(_with_single_colors({**SC.without_old_file_marks(design), "name": "", "format": ""}))
+    mine, theirs = _formats(stored), _formats(inside)
+    if len(mine) != len(theirs) or any(a != b if a[0] != b[0] else b[1] < a[1] for a, b in zip(mine, theirs)):
+        return False                           # another kind of file, or one of an older program
+    plain = lambda design: _without_empty(_with_single_colors({**_without_formats(SC.without_old_file_marks(design)), "name": ""}))
     return plain(inside) == plain(stored)
 
 

@@ -116,14 +116,11 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
-  const [showCandidates, setShowCandidates] = useState(() => readView(`${memory(projectId)}.candidates`, (value) => typeof value === 'boolean' ? value : null) ?? false);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const viewer = useRef<ModelCanvasHandle>(null);
   const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? openingMachiningModel(projectId, list?.models ?? []);
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
-  const selectedParts = model?.parts.filter((p) => p.machined) ?? [];
-  const candidateParts = model?.parts.filter((p) => !p.machined) ?? [];
   const editable = canEdit && list?.can_edit === true;
   const finishedVersion = model && completedVersion(model);
   const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
@@ -184,7 +181,6 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     setList(null);
     setRecord(null);
     setChosen(readView(memory(projectId), decode) ?? { model: '', part: '' });
-    setShowCandidates(readView(`${memory(projectId)}.candidates`, (value) => typeof value === 'boolean' ? value : null) ?? false);
     void refresh();
   }, [projectId]);
   useEffect(() => {
@@ -201,7 +197,6 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   useEffect(() => {
     if (chosen.model && chosen.part) writeView(memory(projectId), chosen);
   }, [projectId, chosen.model, chosen.part]);
-  useEffect(() => { writeView(`${memory(projectId)}.candidates`, showCandidates); }, [projectId, showCandidates]);
   useEffect(() => {
     if (!model || !summary || !summary.machined || model.state === 'no_parts' || !finishedVersion || summary.state === 'failed') { setRecord(null); setScene(null); return; }
     let live = true;
@@ -265,23 +260,14 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         {(list?.models ?? []).map((m) => <MenuItem key={m.model_id} value={m.model_id}>{m.title} · v{m.version}</MenuItem>)}
       </Select>
       <Stack sx={{ maxHeight: { xs: 170, md: 650 }, overflowY: 'auto' }}>
-        {selectedParts.map((p) => <Stack key={p.id} direction="row" alignItems="flex-start"
+        {(model?.parts ?? []).map((p) => <Stack key={p.id} direction="row" alignItems="flex-start"
           sx={{ borderLeft: p.id === summary?.id ? '3px solid var(--accent)' : '3px solid transparent', py: .5 }}>
-          <Checkbox size="small" checked disabled={!editable || busy}
+          <Checkbox size="small" checked={p.machined} disabled={!editable || busy}
             onChange={(e) => void changeParts(p.id, { machined: e.target.checked })}
             inputProps={{ 'aria-label': `${t('machining.parts')}: ${p.name}` }} />
           <Button size="small" onClick={() => setChosen({ model: model!.model_id, part: p.id })}
-            sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere', p: .5 }}><Stack alignItems="flex-start" sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{plainName(p.name,p.id)}</Typography><Typography color={p.state === 'failed' ? 'text.secondary' : tone(p.verdict) === 'success' ? 'success.main' : tone(p.verdict) === 'warning' ? 'warning.main' : tone(p.verdict) === 'error' ? 'error.main' : 'text.secondary'} sx={{ whiteSpace: 'normal', lineHeight: 1.25 }}>{p.state === 'failed' ? t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) }) : verdict(p.verdict, p.issue_count ?? 0, t)}</Typography></Stack></Button>
+            sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere', p: .5 }}><Stack alignItems="flex-start" sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }} color={p.machined ? undefined : 'text.secondary'}>{plainName(p.name,p.id)}</Typography><Typography color={!p.machined || p.state === 'failed' ? 'text.secondary' : tone(p.verdict) === 'success' ? 'success.main' : tone(p.verdict) === 'warning' ? 'warning.main' : tone(p.verdict) === 'error' ? 'error.main' : 'text.secondary'} sx={{ whiteSpace: 'normal', lineHeight: 1.25 }}>{!p.machined ? t('machining.notChecked') : p.state === 'failed' ? t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) }) : verdict(p.verdict, p.issue_count ?? 0, t)}</Typography></Stack></Button>
         </Stack>)}
-        {candidateParts.length > 0 && <>
-          <Button size="small" onClick={() => setShowCandidates((open) => !open)} sx={{ textTransform: 'none', justifyContent: 'flex-start' }}>
-            {t('machining.partsToCheck')} ({candidateParts.length})
-          </Button>
-          {showCandidates && candidateParts.map((p) => <Stack key={p.id} direction="row" alignItems="center">
-            <Checkbox size="small" checked={false} disabled={!editable || busy} onChange={(e) => void changeParts(p.id, { machined: e.target.checked })} inputProps={{ 'aria-label': `${t('machining.parts')}: ${p.name}` }} />
-            <Button size="small" onClick={() => setChosen({ model: model!.model_id, part: p.id })} sx={{ textTransform: 'none', justifyContent: 'flex-start', flex: 1 }}>{plainName(p.name,p.id)}</Button>
-          </Stack>)}
-        </>}
       </Stack>
       {summary && !summary.material_given && <Chip size="small" sx={{ mt: 1 }} label={t('machining.materialNotGiven')} />}
       {editable && summary && <TextField size="small" fullWidth label={t('machining.material')}

@@ -332,3 +332,9 @@ def test_accessible_rim_does_not_merge_separate_blocked_recesses():
     annotate_planar_recesses(issues,model)
     assert len({i['place_id'] for i in issues if i['severity']=='refuse'})==3
     assert all('place_id' not in i for i in issues if i['severity']=='note')
+
+
+def test_steel_grades_are_known_and_boards_are_not():
+    from motor_ai_sim.machining.parts import METALS
+    assert all(METALS.search(x) for x in ('40Cr / 42CrMo4 steel', '40Cr', 'C45', '45#', '1.2379', '7075-T6', 'SKD11', 'POM', 'PEEK'))
+    assert not any(METALS.search(x) for x in ('FR-4', 'Cu 0.50 x 3.00', 'copper', 'Silicone'))

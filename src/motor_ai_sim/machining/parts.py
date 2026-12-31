@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 PURCHASED = re.compile(r"(?:^|[ _-])(?:o[ _-]?rings?|seals?|inserts?)(?:$|[ _-])|shaft[ _-]*seal|screw|bolt|nut|bearing(?![_ ]*cap)|connector|board|resistor|washer|fastener|dowel|(?:^|[_ ]+)pin\b|magnet(?![_ ]*carrier)|coil|insulat|laminat|pcb|capacitor|diode|wire|winding|stator(?![_ ]*holder)|(?:^|[_ ]+)rotor(?![_ ]*hub)|sheet|core|encoder[_ ]ring\b(?![_ ]*carrier)|ring_gap|gap[_ ]pad|spring|^ring$|(?:^|[_ ])(?:iso|din)\b|^R_\d|^C_\d|^L_\d|^SOT|^SOIC|^WQFN|^TSSOP|^HTQFP|^WSON|^PG-|^D_S|^LED_|^Crystal_|^Molex_|^CONN-|^app_tmp|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-METALS = re.compile(r"alumin|aluminium|steel|stainless|6061|bronze|brass|titanium", re.I)
+METALS = re.compile(r"alumin|aluminium|steel|stainless|6061|bronze|brass|titanium|copper alloy|\b(?:7075|2024|40Cr|42CrMo4|C45|Cr12\w*|SKD11|S235\w*|S355\w*|Q235\w*|1\.\d{4})\b|\b45#|\bPOM\b|\bPEEK\b", re.I)
 OWN_SHAPE = re.compile(r"shaft|holder|heatsink|heat sink|housing|carrier|sun|planet|hub|clamp|cover|cap|cheek|plate|tube|gear", re.I)
 
 

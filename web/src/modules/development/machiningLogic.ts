@@ -1,16 +1,53 @@
 export interface Interval { low?: number; nominal?: number; high?: number }
 export interface PartVerdict { verdict?: string; issue_count?: number }
 export function worst(v?: Interval | null): string { const n = v?.high ?? v?.nominal; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
-export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'error'|'unchecked'|'unknown'; count: number; tool?: string } {
+export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'error'|'unchecked'|'unknown'|'neutral'; count: number; tool?: string } {
   const raw = part.verdict ?? '';
   const statedCount = raw.match(/(\d+)\s+places?/i)?.[1];
   const count = statedCount === undefined ? part.issue_count ?? 0 : Number(statedCount);
   if (/^(could not be checked|calculation failed)/i.test(raw)) return {kind:'unchecked',count:0};
+  if (/^gear: teeth are cut on a gear machine/i.test(raw)) return {kind:'neutral',count:0};
   if (/^(not|cannot)/i.test(raw)) return {kind:'error',count};
   if (/^needs/i.test(raw)) return {kind:'warning',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
   if (/^(check|look|gear-cutting process review)/i.test(raw) || count) return {kind:'warning',count};
   if (/^(ready|can be made)/i.test(raw)) return {kind:'success',count:0};
   return {kind:'unknown',count};
+}
+export interface MachiningIssue {
+  id: number; kind: string; severity?: string; issue_group_key?: string; place_id?: string;
+  feature_kind?: string; diameter_mm?: number; closed_ends?: boolean;
+  point_mm?: [number,number,number]; feature?: string; location?: string;
+  explanation?: string; reason?: string; diagnosis?: string;
+}
+export interface IssueGroup { key: string; issues: MachiningIssue[]; count: number; severity: string; feature_kind?: string; diameter_mm?: number; closed_ends?: boolean; point_mm?: [number,number,number] }
+export function groupMachiningIssues(issues: ReadonlyArray<MachiningIssue>): IssueGroup[] {
+  const grouped = new Map<string, IssueGroup>();
+  for (const issue of issues) {
+    const key = issue.issue_group_key
+      ? `${issue.issue_group_key}|${issue.feature_kind ?? issue.kind}|${issue.diameter_mm ?? ''}|${issue.closed_ends ?? ''}|${issue.severity ?? ''}`
+      : `issue:${issue.id}`;
+    let group = grouped.get(key);
+    if (!group) {
+      group = {key, issues: [], count: 0, severity: issue.severity ?? 'check', feature_kind: issue.feature_kind,
+        diameter_mm: issue.diameter_mm, closed_ends: issue.closed_ends, point_mm: issue.point_mm};
+      grouped.set(key, group);
+    }
+    group.issues.push(issue);
+  }
+  for (const group of grouped.values()) group.count = new Set(group.issues.map((issue) => issue.place_id ?? `issue:${issue.id}`)).size;
+  return [...grouped.values()].sort((a,b) => {
+    const rank = (severity:string) => ['refuse','blocked','owner_restriction'].includes(severity) ? 0 : severity === 'check' ? 1 : 2;
+    return rank(a.severity)-rank(b.severity) || a.issues[0].id-b.issues[0].id;
+  });
+}
+export function aggregateMachiningVerdicts(parts: ReadonlyArray<PartVerdict>): { verdict: 'cannot'|'warning'|'neutral'|'unchecked'|'can'; issues: number } {
+  const info = parts.map(verdictInfo);
+  const issues = info.reduce((sum, item) => sum + (item.kind === 'warning' || item.kind === 'error' ? Math.max(1, item.count) : 0), 0);
+  if (info.some((item) => item.kind === 'error')) return {verdict:'cannot',issues};
+  if (info.some((item) => item.kind === 'warning' || item.kind === 'unknown')) return {verdict:'warning',issues};
+  if (info.some((item) => item.kind === 'unchecked')) return {verdict:'unchecked',issues};
+  if (info.some((item) => item.kind === 'neutral')) return {verdict:'neutral',issues};
+  return {verdict:'can',issues};
 }
 export function completedVersion(model:{version:number;display_version?:number;last_finished_version?:number;state:string}):number|undefined { return model.display_version ?? model.last_finished_version ?? (model.state==='ready' ? model.version : undefined); }
 export function regionNames(route:ReadonlyArray<{id:string;regions?:string[]}>,id:string|null):Set<string> {return new Set(route.find((op)=>op.id===id)?.regions?.map((r)=>`region:${r}`)??[]);}

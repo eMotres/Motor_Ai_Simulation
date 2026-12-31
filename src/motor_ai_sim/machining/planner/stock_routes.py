@@ -193,6 +193,7 @@ def make_route(data,check,model,tri,rates):
     try:from .planning import interval,mill_time
     except ImportError:from planning import interval,mill_time
     tools={t['name']:t for t in check.get('process_tools',check['input']['cutters'])};variants=[];allroutes={}
+    tooth_faces=set((data.get('gear_scope') or {}).get('face_ids',[]))
     for stock in stock_options(data,check,model,tri,rates):
         ops=[];setup_ids=[];tool_ids=set();hotspots=[];turned=set(stock['turned_faces']);round_stock=stock['id']=='round_turn_mill';index_clamped=False
         def clamp_time(sid):
@@ -225,13 +226,14 @@ def make_route(data,check,model,tri,rates):
         drill_volume=min(drill_volume,max(0,removed-turn_volume));mill_volume=max(0,removed-turn_volume-drill_volume)
         effective=[]
         for r in data['regions']:
-            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned)
+            area=sum(a for f,a in r.get('face_areas_mm2',{str(f):r['finished_area_mm2']/len(r['faces']) for f in r['faces']}).items() if int(f) not in turned and int(f) not in tooth_faces)
             if area>.001:effective.append((r,area))
         milling=[(r,a) for r,a in effective if tools[r['cutter']].get('kind','endmill')=='endmill']
         finish_area=sum(a for r,a in milling);rest=min(mill_volume,finish_area*rates['roughing']['rest_skin_mm']);bulk=max(0,mill_volume-rest)
+        unestimated_bulk=bulk if tooth_faces else 0.
         rough=rates['roughing'];rpm=min(rough['rpm_cap'],1000*rough['vc_m_min']/(math.pi*10));feed=rpm*rough['teeth']*rough['fz_mm'];mrr=feed*rough['ap_mm']*rough['ae_mm']
         used=set();rough_setups=sorted(set(r['setup'] for r,a in milling));bulk_minutes=bulk/mrr
-        for sid in rough_setups:
+        for sid in ([] if tooth_faces else rough_setups):
             rows=[(r,a) for r,a in milling if r['setup']==sid];share=sum(a for r,a in rows)/max(finish_area,1e-12);clamp=clamp_time(sid);minutes=bulk_minutes*share*1.15+clamp+rates['tool_change_min'];used.add(sid)
             op=add('roughing','Bulk rough '+sid,minutes,'machine',sid,'D10',[r['id'] for r,a in rows],basis={'allocated_removed_volume_mm3':bulk*share,'mrr_mm3_min':mrr,'rpm':rpm,'feed_mm_min':feed,'ap_mm':rough['ap_mm'],'ae_mm':rough['ae_mm'],'cutting_min':bulk_minutes*share,'clamp_min':clamp},note='Assumed adaptive roughing allocation. Small tools receive only the finishing/rest skin, never a share of the entire blank.')
             hotspots.append({'region':'bulk stock','setup':sid,'cutter':'D10','minutes':interval(bulk_minutes*share,rates),'operation':op['id'],'region_ids':op['regions'],'small_cutter':False})
@@ -298,7 +300,30 @@ def make_route(data,check,model,tri,rates):
                 row['minutes']=None;row['conditional_minutes']=None;row['time_source']='unestimated'
         if not explicit_threads:
             add('threads','Thread callouts / gauges',0,included=False,note='No thread intent is inferred from hole diameters. Drawing required for count, pitch, class and depth.')
-        add('deburring','Deburr and clean',rates['deburr']['fixed_min']+model['area_mm2']/1000*rates['deburr']['min_per_1000_mm2'])
+        # Tooth flanks and roots are intentionally outside the checked milling
+        # estimate once positive periodic design geometry has qualified them.
+        # Keep one visible ownership row with null time; ordinary bores,
+        # shoulders and non-tooth grooves continue through the normal route.
+        gear_review=check.get('gear_cutting_review') or data.get('gear_cutting_review')
+        if data.get('gear_scope'):
+            add('gear_cutting','Gear cutting',0,included=False,
+                source='periodic STEP tooth geometry',
+                note='Tooth flanks and roots excluded from milling issues and totals; gear method, tooling and cycle time are unverified.')
+            ops[-1]['minutes']=None;ops[-1]['conditional_minutes']=None;ops[-1]['time_source']='unestimated'
+            ops[-1]['required']=True;ops[-1]['unestimated']=True
+        for proof in data.get('turning_residual_proofs', []):
+            row=add('od_grooving','External annular groove',0,'machine',
+                    'T1' if round_stock else None,proof['tool'],included=False,
+                    source='STEP surface and residual clearance proof',
+                    note='Required W0.6 radial OD blade with 16 mm reach and D12 holder. '
+                         'Exact R0 shoulder transitions become insert-nose radius; confirm drawing and cycle time.')
+            row['minutes']=None;row['conditional_minutes']=None
+            row['time_source']='unestimated';row['required']=True;row['unestimated']=True
+            row['basis']=proof
+            tool_ids.add(proof['tool'])
+            if round_stock and 'T1' not in setup_ids:setup_ids.append('T1')
+        tooth_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in tooth_faces)
+        add('deburring','Deburr and clean',rates['deburr']['fixed_min']+max(0,model['area_mm2']-tooth_area)/1000*rates['deburr']['min_per_1000_mm2'])
         masks=[{'face':f['face'],'reason':'Confirm fitted-bore mask from drawing'} for f in model['faces'] if f['type']=='Cylinder' and f.get('internal')][:3]
         add('coating','Coating and masking',rates['coating']['mask_min']+rates['coating']['process_min'],included=False,basis={'candidate_masks':masks,'before_coating_external':'final diameter - 2*growth','before_coating_internal':'final diameter + 2*growth','growth_mm':None,'conditional_fixed_EUR':rates['coating']['fixed_EUR']},note='Finish, masks and coating growth missing from drawing; excluded from base estimate.')
         dimensions=np.diff(np.array(model['bbox_mm']),axis=0)[0].tolist();points=[{'dimension':'Overall X/Y/Z','nominal_mm':dimensions,'instrument':'Caliper / height gauge','tolerance':None}]
@@ -307,6 +332,11 @@ def make_route(data,check,model,tri,rates):
         nominal=sum(o['minutes']['nominal'] for o in ops if o['included'] and o['minutes'] is not None);material=stock['volume_mm3']*rates['density_kg_mm3']*rates['material_EUR_kg'];process=sum(o['minutes']['nominal']/60*rates['hourly_EUR'][o['rate_class']] for o in ops if o['included'] and o['minutes'] is not None)
         estimate={'scope':'ONE part, full preparation once','source':'assumed','minutes':interval(nominal,rates),'operation_count':sum(o['included'] for o in ops),'route_row_count':len(ops),'setup_count':len(setup_ids),'setup_ids':setup_ids,'tool_count':len(tool_ids),'tools':sorted(tool_ids),'hotspots':sorted(hotspots,key=lambda x:x['minutes']['nominal'],reverse=True),'owner_cost':{'visibility':'project_owner_only','currency':rates['currency'],'source':'assumed','material':interval(material,rates),'process':interval(process,rates),'total':interval(material+process,rates)},'turning_removed_volume_mm3':turn_volume,'drilling_removed_volume_mm3':drill_volume,'milling_removed_volume_mm3':mill_volume,'rough_bulk_volume_mm3':bulk,'rest_skin_volume_mm3':rest,'robust_residual_mm3':check['remaining_material']['volume_mm3'],'uncertainty':'Assumed 6061 planning envelope 0.7–1.7 × nominal, not measured cycle time. Engagement, fixturing, drawing requirements and finish can move the result outside it.','completion':'Drawing, fixture, threading and coating decisions remain open. Geometry warnings are shown separately.'}
         estimate['uncertainty']=estimate['uncertainty'].replace('6061',str(rates['material']))
+        if tooth_faces:
+            estimate['milling_removed_volume_mm3']=rest
+            estimate['rough_bulk_volume_mm3']=0.
+            estimate['unestimated_bulk_volume_mm3']=unestimated_bulk
+            estimate['estimated_operations_scope']='Includes only non-tooth finished surfaces and listed handling; bulk stock separation allocated with gear cutting is unestimated.'
         estimate['indexing_assumption']='Setups count spindle orientations/chuckings. Radial orientations share one assumed index fixture: 3 min initial clamp plus 0.4 min each angle. Fixtures unverified.'
         estimate['operation_hotspots']=[{'operation':o['id'],'region':o['title'],'setup':o['setup'] or 'bench','cutter':o['tool'] or 'handling','minutes':o['minutes'],'small_cutter':False} for o in sorted((o for o in ops if o['included']),key=lambda o:o['minutes']['nominal'],reverse=True)]
         variant={'id':stock['id'],'stock':stock,'estimate':estimate,'route':ops,'selected':False};variants.append(variant);allroutes[stock['id']]=ops
@@ -324,10 +354,16 @@ def make_route(data,check,model,tri,rates):
     # A geometric refusal or an unverified alternate process leaves work out of
     # every stock route. Keep measured subtotals, never label them full totals.
     unresolved=[i for i in data.get('issues',[]) if i.get('severity') in ('refuse','blocked','owner_restriction') or i.get('process_review') or i.get('process_unresolved')]
-    unestimated=any(o.get('time_source')=='unestimated' for v in variants for o in v['route'])
-    data['route_complete']=not bool(unresolved or unestimated)
-    if unresolved or unestimated:
+    unestimated=any(o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting' for v in variants for o in v['route'])
+    gear_unestimated=bool(data.get('gear_cutting_review') or check.get('gear_cutting_review'))
+    if gear_unestimated:
+        data['estimate']['without_teeth']=True
+        for variant in variants:variant['estimate']['without_teeth']=True
+    data['route_complete']=not bool(unresolved or unestimated or gear_unestimated)
+    if unresolved or unestimated or gear_unestimated:
         reason=('Gear tooth cutting needs an unverified alternative process; no cycle time or tooling has been established.'
+                if gear_unestimated and not unresolved and not unestimated else
+                'Gear tooth cutting needs an unverified alternative process; no cycle time or tooling has been established.'
                 if unresolved and all(i.get('process_review') for i in unresolved) else
                 'Declared hole or thread lacks verified geometry, depth or process; its time is unestimated.'
                 if unestimated or any(i.get('process_unresolved') for i in unresolved) else
@@ -339,7 +375,7 @@ def make_route(data,check,model,tri,rates):
             estimate['estimated_operations_cost']=owner['total']
             estimate['estimated_cost_scope']='Stock material and included operations only; missing process excluded.'
             estimate['minutes']=None;owner['process']=None;owner['total']=None
-            estimate['scope']='ONE part, included operations only; route incomplete'
+            estimate['scope']='ONE part, included operations only; without teeth' if gear_unestimated else 'ONE part, included operations only; route incomplete'
             estimate['completion']=reason
             estimate['uncertainty']=reason+' '+estimate['uncertainty']
         data['stock_choice']='Stock option selected by the estimated included operations; complete-route comparison unavailable.'

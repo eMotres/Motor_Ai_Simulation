@@ -208,7 +208,7 @@ def test_no_parts_is_terminal_in_list_and_does_not_show_old_part_result(api):
     assert row["state"] == "no_parts"
     assert row["display_version"] == 2
     assert row["parts"] == [{"id": part_id("Body"), "name": "Body", "machined": False,
-                             "material": "aluminium", "material_given": False}]
+                             "material": "aluminium", "material_given": True}]
     assert client.get("/api/projects/p1/machining/prj-test/v0002/verdict").json()["state"] == "no_parts"
 
 

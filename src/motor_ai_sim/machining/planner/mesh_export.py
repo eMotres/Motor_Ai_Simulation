@@ -113,13 +113,27 @@ def glb(groups):
 
 def export_mesh(model,triangles,check,witnesses,residual):
     regions=region_triangles(triangles,witnesses,check)
-    shell,pitch=residual_shell(residual)
-    groups=[('part',triangles,[.63,.67,.7],{'role':'part'}),('remaining',shell,[.88,.12,.15],{'role':'remaining','display_cell_mm':pitch})]
+    hard=np.zeros(len(residual),bool);review=np.zeros(len(residual),bool)
+    for issue in check['issues']:
+        if issue.get('kind')!='swept_residual' or not issue.get('bbox_mm'):continue
+        bbox=np.asarray(issue['bbox_mm'],float)
+        inside=np.all((residual>=bbox[0]-.001)&(residual<=bbox[1]+.001),axis=1)
+        if issue.get('severity') in ('refuse','blocked','owner_restriction'):hard|=inside
+        else:review|=inside
+    review &= ~hard
+    shell,pitch=residual_shell(residual[hard])
+    review_shell,_=residual_shell(residual[review])
+    other_shell,_=residual_shell(residual[~hard&~review])
+    groups=[('part',triangles,[.63,.67,.7],{'role':'part'}),
+            ('remaining',shell,[.88,.12,.15],{'role':'remaining','display_cell_mm':pitch}),
+            ('remaining_review',review_shell,[.9,.55,.08],{'role':'remaining_review','display_cell_mm':pitch}),
+            ('remaining_unassigned',other_shell,[.55,.59,.63],{'role':'remaining_unassigned','display_cell_mm':pitch})]
     for j,row in enumerate(check['strategy']):
         name=f'region_{j+1}';tool=next(c for c in check.get('process_tools',check['input']['cutters']) if c['name']==row['cutter']);small=row.get('small_cutter',tool['diameter']<4 and tool.get('kind','endmill')=='endmill')
         groups.append((name,regions[name],[1,.49,.08] if small else [.12,.55,.69],{'role':'region','region_id':f'R{j+1}','setup':row['setup'],'cutter':row['cutter'],'small_cutter':small}))
     for issue in check['issues']:
-        color=([.9,.55,.08] if issue.get('process_review') else [.88,.12,.15])
+        color=([.88,.12,.15] if issue.get('severity') in ('refuse','blocked','owner_restriction') else
+               [.9,.55,.08] if issue.get('severity') not in ('info','note') else [.55,.59,.63])
         groups.append((f"issue_{issue['id']}",marker(issue['point_mm']),color,{'role':'issue_marker','issue':issue['id'],'not_material':True}))
     raw,nodes=glb(groups)
     assert len(raw)<=3_000_000,f'GLB too large: {len(raw)} bytes'

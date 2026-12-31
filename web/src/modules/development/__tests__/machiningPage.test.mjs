@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { machiningText } from '../machiningText.ts';
-import { completedVersion, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst } from '../machiningLogic.ts';
+import { aggregateMachiningVerdicts, completedVersion, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst } from '../machiningLogic.ts';
 import { startMachiningVerdictPoll } from '../machiningVerdictPoll.ts';
 
 const en = JSON.parse(readFileSync(new URL('../../../locales/en/development.json',import.meta.url),'utf8')).machining;
@@ -22,12 +22,54 @@ test('verdict, time and retention follow a finished result',()=>{
   assert.equal(verdictInfo({verdict:'unknown'}).kind,'unknown');
   assert.equal(verdictInfo({verdict:'Cannot be made: 3 places'}).kind,'error');
   assert.deepEqual(verdictInfo({verdict:'Cannot be made: 3 places',issue_count:5}),{kind:'error',count:3});
-  assert.deepEqual(verdictInfo({verdict:'Gear-cutting process review: 12 places',issue_count:15}),{kind:'warning',count:12});
+  assert.deepEqual(verdictInfo({verdict:'Gear: teeth are cut on a gear machine, not checked here',issue_count:15}),{kind:'neutral',count:0});
   assert.deepEqual(verdictInfo({verdict:'Could not be checked: calculation failed',issue_count:1}),{kind:'unchecked',count:0});
   assert.equal(worst({low:7,nominal:10,high:17}),'17.0');
   assert.equal(worst(null),'—');
   assert.equal(completedVersion({version:38,last_finished_version:37,state:'running'}),37);
   assert.equal(completedVersion({version:38,display_version:38,last_finished_version:37,state:'failed'}),38);
+});
+
+test('neutral gear headline keeps retained non-tooth findings visible',()=>{
+  const groups = groupMachiningIssues([
+    {id: 1, kind: 'gear_tooth', severity: 'gear'},
+    {id: 2, kind: 'pin groove', feature_kind: 'pin_groove', diameter_mm: 2, closed_ends: true, severity: 'refuse', issue_group_key: 'pin'},
+  ]);
+  assert.equal(verdictInfo({verdict:'Gear: teeth are cut on a gear machine, not checked here'}).kind, 'neutral');
+  assert.equal(groups.length, 2);
+  assert.ok(groups.some((group) => group.feature_kind === 'pin_groove'));
+  const page = readFileSync(new URL('../components/ProjectMachining.tsx', import.meta.url), 'utf8');
+  assert.match(page, /setSelectedIssue\(group\.key\)/);
+  assert.match(page, /names\.add\(`issue_\$\{issue\.id\}`\)/);
+  assert.match(page, /estimated_operations_cost/);
+  assert.match(page, /retainedIssues/);
+  assert.match(page, /remainingMaterial/);
+  assert.match(page, /sharpInsideCorner/);
+  assert.match(page, /<Tooltip key=\{group\.key\} title=\{group\.issues/);
+});
+
+test('real place groups count places and preserve every marker',()=>{
+  const groups = groupMachiningIssues([
+    {id:3,kind:'sharp_concave_edge',issue_group_key:'closed_D2',place_id:'groove_a',feature_kind:'pin_groove',diameter_mm:2,closed_ends:true,severity:'refuse'},
+    {id:8,kind:'sharp_concave_edge',issue_group_key:'closed_D2',place_id:'groove_a',feature_kind:'pin_groove',diameter_mm:2,closed_ends:true,severity:'refuse'},
+    {id:12,kind:'sharp_concave_edge',issue_group_key:'closed_D2',place_id:'groove_b',feature_kind:'pin_groove',diameter_mm:2,closed_ends:true,severity:'refuse'},
+  ]);
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].count,2);
+  assert.deepEqual(groups[0].issues.map((issue)=>issue.id),[3,8,12]);
+});
+
+test('model chip uses the worst part verdict, never green for gears or failed checks',()=>{
+  const can={verdict:'Can be made'};
+  const gear={verdict:'Gear: teeth are cut on a gear machine, not checked here'};
+  const warning={verdict:'Look here: 2 places'};
+  const hard={verdict:'Cannot be made: 1 place'};
+  const failed={verdict:'Could not be checked: calculation failed'};
+  assert.deepEqual(aggregateMachiningVerdicts([can,gear]),{verdict:'neutral',issues:0});
+  assert.deepEqual(aggregateMachiningVerdicts([can,gear,warning]),{verdict:'warning',issues:2});
+  assert.deepEqual(aggregateMachiningVerdicts([can,gear,warning,hard]),{verdict:'cannot',issues:3});
+  assert.deepEqual(aggregateMachiningVerdicts([can,failed]),{verdict:'unchecked',issues:0});
+  assert.equal(aggregateMachiningVerdicts([{verdict:'unknown'}]).verdict,'warning');
 });
 
 test('one version polls at 60 seconds, pauses hidden and stops on every terminal response', async()=>{

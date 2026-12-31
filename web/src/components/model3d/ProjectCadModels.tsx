@@ -22,7 +22,7 @@ import { packedCache, preparePacked } from '../../modules/cadEditor/packedCache'
 import { PACKED_PREPARING, needsPackedCopy, newestOlderPacked, prefetchPackedTargets, prefetchAllowed, relatedProjectIds } from '../../modules/cadEditor/packedOpening';
 import { developmentApi } from '../../modules/development/api';
 import { machiningText } from '../../modules/development/machiningText';
-import { verdictInfo } from '../../modules/development/machiningLogic';
+import { aggregateMachiningVerdicts } from '../../modules/development/machiningLogic';
 import { startMachiningVerdictPoll, type MachiningVerdict } from '../../modules/development/machiningVerdictPoll';
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
 import ProjectCadAssembly from './ProjectCadAssembly';
@@ -206,11 +206,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       () => developmentApi.machiningVerdict(projectId, picked, displayedVersion) as Promise<MachiningVerdict>,
       (value) => {
         if (value.state !== 'ready' || !value.parts?.length) return;
-        const info = value.parts.map(verdictInfo);
-        const issues = info.reduce((sum,p) => sum + (p.kind === 'warning' ? Math.max(1,p.count) : p.count), 0);
-        const bad = info.some((p) => p.kind === 'error');
-        const warning = info.some((p) => p.kind === 'warning' || p.kind === 'unknown');
-        setMachining({ verdict: bad ? 'cannot' : warning ? 'warning' : 'can', issues });
+        setMachining(aggregateMachiningVerdicts(value.parts));
       },
       () => !document.hidden,
       (listener) => { document.addEventListener('visibilitychange', listener); return () => document.removeEventListener('visibilitychange', listener); });
@@ -871,7 +867,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       {model && mark && <Tooltip title={t(mark.behind ? 'cad.openOlderTip' : 'cad.openLatestTip', { version: displayedVersion, newest, next: newest + 1 })}>
         <Chip size="small" variant={mark.behind ? 'filled' : 'outlined'} color={mark.behind ? 'warning' : 'success'} data-testid="cad-open-version" sx={{ flexShrink: 0 }}
           label={t(mark.behind ? 'cad.openOlder' : 'cad.openLatest', { version: displayedVersion, newest })} /></Tooltip>}
-      {machining && <Chip size="small" clickable onClick={() => { writeView(`machining.${projectId}`, { model: picked, part: '' }); onMachiningOpen?.(); }} color={machining.verdict === 'can' ? 'success' : machining.verdict === 'cannot' ? 'error' : 'warning'} label={machiningText(language,machining.verdict === 'can' ? 'chipCan' : 'chipPlaces',{count:machining.issues},(key,vars)=>t(key,{ns:'development',...vars}))} />}
+      {machining && <Chip size="small" clickable onClick={() => { writeView(`machining.${projectId}`, { model: picked, part: '' }); onMachiningOpen?.(); }} color={machining.verdict === 'can' ? 'success' : machining.verdict === 'cannot' ? 'error' : machining.verdict === 'warning' ? 'warning' : 'default'} label={machiningText(language,machining.verdict === 'can' ? 'chipCan' : machining.verdict === 'neutral' ? 'chipGear' : machining.verdict === 'unchecked' ? 'chipUnchecked' : 'chipPlaces',{count:machining.issues},(key,vars)=>t(key,{ns:'development',...vars}))} />}
       {(mark?.offerNewest || offerWhole) && (() => { const action = offerNeeded ? latestVersionAction({ shown: displayedVersion, newest, copy: copyOffer?.key === offerKey && copyOffer.state === 'ready' ? 'done' : 'building', sameVersionWhole: offerWhole }) : 'ready'; return <Button size="small" variant={action === 'ready' ? 'contained' : 'outlined'} color={action === 'ready' ? 'primary' : undefined} sx={btn} disabled={working || action !== 'ready'} onClick={() => void showLatest()} data-testid="cad-latest">{action === 'preparing' ? t('cad.latestPreparing', { version: newest }) : t('cad.latestReady', { version: newest })}</Button>; })()}
       {model && capable && list.can_edit && (whole || right.state === 'none' || right.state === 'lost') && <Tooltip title={blocked ? t(blocked === 'preparing' ? 'cad.editWhenReady' : 'cad.editNewestOnly', { version: newest }) : ''}><span><Button size="small" variant="contained" sx={btn} disabled={working || blocked === 'preparing'} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button></span></Tooltip>}
       {model && list.can_publish && <>

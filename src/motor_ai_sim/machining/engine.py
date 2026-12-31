@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ENGINE_VERSION = "machining-engine-4.2"
+ENGINE_VERSION = "machining-engine-4.3"
 
 
 def build_candidate(step, output, rates, config=None, name=None, design_features=None):
@@ -77,14 +77,18 @@ def _plain_verdict(part: dict) -> None:
             region["small_cutter"] = False
     small = [r for r in part.get("regions", []) if r.get("small_cutter")]
     hard = [i for i in issues if i.get("severity") in {"refuse", "blocked", "owner_restriction"}]
-    warnings = [i for i in issues if i not in hard]
+    warnings = [i for i in issues if i not in hard and i.get("severity") not in {"info", "note"}]
+    def places(rows):
+        return len({i.get("place_id") or (f"issue_{i['id']}" if i.get('id') is not None
+                    else f"unidentified_{index}") for index,i in enumerate(rows)})
     if hard:
-        part["verdict"] = f"Cannot be made: {len(hard)} {'place' if len(hard)==1 else 'places'}"
-    elif any(i.get("process_review") for i in issues):
-        n = sum(bool(i.get("process_review")) for i in issues)
-        part["verdict"] = f"Gear-cutting process review: {n} {'place' if n==1 else 'places'}"
+        n = places(hard)
+        part["verdict"] = f"Cannot be made: {n} {'place' if n==1 else 'places'}"
+    elif part.get("gear_scope"):
+        part["verdict"] = "Gear: teeth are cut on a gear machine, not checked here"
     elif warnings:
-        part["verdict"] = f"Look here: {len(warnings)} {'place' if len(warnings)==1 else 'places'}"
+        n = places(warnings)
+        part["verdict"] = f"Look here: {n} {'place' if n==1 else 'places'}"
     elif small:
         names = {r.get("cutter") for r in small}
         diameters = [float(t["diameter"]) for t in part.get("process_tools", []) if t.get("name") in names]

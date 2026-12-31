@@ -26,6 +26,7 @@ def qualify_gear_tooth_issues(issues, model):
     refusal to an unestimated alternative-process review; the check file keeps
     the original hard finding unchanged.
     """
+    qualified=[]
     patterns=[f for f in model.get('design_features',[])
               if f.get('type')=='gear_tooth_pattern' and f.get('count')==f.get('tool_count')
               and re.search(r'\b(?:tooth|teeth)\b',str(f.get('pattern_name',''))+' '+str(f.get('combine_name','')),re.I)]
@@ -67,8 +68,11 @@ def qualify_gear_tooth_issues(issues, model):
                 issue['severity']='process_review'
                 issue['process_review']=True
                 issue['process_provenance']=provenance
+                issue['gear_scope']='tooth_flank_or_root'
+                qualified.append(issue)
         except (KeyError,TypeError,ValueError,ZeroDivisionError):
             continue
+    return qualified
 
 def build_part(source,out,rates_path):
     start=time.perf_counter();source,out=Path(source),Path(out);rates_path=Path(rates_path)
@@ -88,6 +92,29 @@ def build_part(source,out,rates_path):
         face['mesh_internal']=bool(np.einsum('ij,ij->i',radial.mean(1),nn).sum()<0)
     with np.load(source/'witnesses.npz') as z:w={k:z[k] for k in z.files}
     with np.load(source/'residual_points.npz') as z:res=z['points_mm']
+    from .geometry_scope import (gear_tooth_scope,gear_issue_owned,
+                                 gear_missing_sample_fallback,annotate_pin_grooves,
+                                 annotate_planar_recesses,turning_residual_proof,
+                                 annular_process_review)
+    gear_scope=gear_tooth_scope(m,t,face_ids)
+    annotate_pin_grooves(c['issues'],m)
+    annotate_planar_recesses(c['issues'],m)
+    turned_residuals=[]
+    for issue in c['issues']:
+        if issue.get('severity')!='refuse' or issue.get('feature_kind')=='pin_groove':continue
+        if gear_scope:continue
+        proof=turning_residual_proof(issue,m,res,t,face_ids)
+        if proof:
+            turned_residuals.append((issue,proof))
+        elif annular_process_review(issue,m,res,t,face_ids):
+            issue.update(severity='check',process_unresolved=True,
+                         reason='External coaxial shoulder candidate is outside the checked end-mill sweep; insert access and complete residual ownership remain unverified.')
+    if turned_residuals:
+        c['turning_residual_proofs']=[proof for _,proof in turned_residuals]
+        c['issues']=[issue for issue in c['issues'] if all(issue is not source for source,_ in turned_residuals)]
+        for issue,_ in turned_residuals:
+            bbox=np.asarray(issue['bbox_mm'],float)
+            res=res[~np.all((res>=bbox[0]-.001)&(res<=bbox[1]+.001),axis=1)]
     # Apply turning ownership before scene export so GLB colors and issue
     # markers agree with the page record and the selected round-bar route.
     from .stock_routes import stock_options,feature_cylinder,thread_bore,design_number
@@ -121,11 +148,71 @@ def build_part(source,out,rates_path):
         point=feature.get('position') or feature.get('face') or feature.get('point_mm') or feature.get('center_mm')
         if not isinstance(point,(list,tuple)) or len(point)!=3:
             point=[(a+b)/2 for a,b in zip(*m['bbox_mm'])]
-        c['issues'].append({'id':len(c['issues'])+1,'kind':issue_kind,
+        c['issues'].append({'id':max((int(i['id']) for i in c['issues']),default=0)+1,'kind':issue_kind,
                             'severity':'check','process_unresolved':True,'point_mm':point,
                             'feature':feature.get('designation') or feature.get('size') or feature.get('m'),
                             'reason':reason})
-    qualify_gear_tooth_issues(c['issues'],m)
+    gear_issues=[issue for issue in c['issues'] if gear_scope and gear_issue_owned(issue,gear_scope,m,res)]
+    if gear_scope:
+        # checker.volume retains at most 250000 picture samples; without
+        # that cap, missing points are absent evidence rather than truncation.
+        cap_reached=(len(res)>=250000 and
+                     c.get('remaining_material',{}).get('picture_samples')==len(res))
+        gear_issues += gear_missing_sample_fallback(
+            c['issues'],gear_scope,res,sample_cap_reached=cap_reached)
+    partial_tooth=[]
+    if gear_scope:
+        radial=gear_scope['radial_band_mm'];axial=gear_scope['axial_band_mm']
+        for issue in c['issues']:
+            if issue in gear_issues or issue.get('kind')!='swept_residual' or issue.get('severity') not in ('refuse','check'):
+                continue
+            bbox=np.asarray(issue.get('bbox_mm'),float)
+            if bbox.shape!=(2,3):continue
+            contained=np.all((res>=bbox[0]-.001)&(res<=bbox[1]+.001),axis=1)
+            pts=res[contained]
+            if len(pts)<100:continue
+            rr=np.linalg.norm(pts[:,:2],axis=1)
+            tooth=(rr>=radial[0]-.6)&(rr<=radial[1]+.6)&(pts[:,2]>=axial[0]-.12)&(pts[:,2]<=axial[1]+.12)
+            if tooth.sum()<100 or tooth.all():continue
+            outside=pts[~tooth]
+            if len(outside)<100:continue
+            # A finite end-mill limit on a mixed tooth/non-tooth component
+            # needs process review. A true occluded undercut remains hard.
+            remainder_severity=('check' if issue.get('diagnosis') ==
+                                'finite cutter, shank/holder or depth limit'
+                                else issue['severity'])
+            remainder=dict(issue,id=max(i['id'] for i in c['issues'])+1+len(partial_tooth),
+                           severity=remainder_severity,process_unresolved=True,
+                           point_mm=outside.mean(0).tolist(),
+                           bbox_mm=[outside.min(0).tolist(),outside.max(0).tolist()],
+                           reason='A sampled remainder extends beyond the periodic tooth band; separate non-tooth process review required.',
+                           source_issue_id=issue['id'],volume_mm3=None)
+            partial_tooth.append((issue,remainder,contained,tooth))
+    # The finite milling witness remains in milling_evidence, while the
+    # customer issue list contains only concerns owned by this checked route.
+    # Tooth flanks/roots belong to a separate, unestimated gear process.
+    if gear_scope:
+        c['gear_scope']=gear_scope
+        c['gear_cutting_review']={'count':len(gear_issues),'scope':'without_teeth'}
+        c['tooth_milling_evidence']=gear_issues+[row[0] for row in partial_tooth]
+        c['issues']=[i for i in c['issues'] if i not in gear_issues]
+        partial_keep=np.ones(len(res),bool)
+        for original,remainder,contained,tooth in partial_tooth:
+            c['issues'].remove(original)
+            c['issues'].append(remainder)
+            indices=np.flatnonzero(contained)
+            partial_keep[indices[tooth]]=False
+        res=res[partial_keep]
+        for issue in gear_issues:
+            if issue.get('kind')!='swept_residual':continue
+            bbox=np.asarray(issue['bbox_mm'],float)
+            keep=~np.all((res>=bbox[0]-.001)&(res<=bbox[1]+.001),axis=1)
+            res=res[keep]
+        # A gear machine owns these surfaces.  Do not paint the old end-mill
+        # witness blue as if it were an included milling operation.
+        w['cutter']=w['cutter'].copy();w['setup']=w['setup'].copy()
+        tooth_samples=np.isin(w['faces'],gear_scope['face_ids'])
+        w['cutter'][tooth_samples]=-1;w['setup'][tooth_samples]=-1
     if any(i.get('process_review') for i in c['issues']) and not any(
             i.get('severity') in ('refuse','blocked','owner_restriction') for i in c['issues']):
         n=sum(bool(i.get('process_review')) for i in c['issues'])
@@ -157,8 +244,8 @@ def build_part(source,out,rates_path):
                'display_coordinate_rounding_mm':.001,'residual_display_cell_mm':pitch,
                'region_method':'Witness-cell tessellation on STEP triangles; homogeneous triangles merged. Boundaries sampled at 1 mm, not toolpaths.',
                'residual_method':'Boundary of occupied display cells from retained robust samples; sample cap can omit detail. Use numerical check volumes, never mesh volume.',
-               'remaining_scope':'Final union residual after all candidate setups; shared by every setup, not incremental in-process stock.'},
-       'setups':[dict(s,part_node=nodes['part'],remaining_node=nodes.get('remaining'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
+               'remaining_scope':'Final union residual after all candidate setups; red is unresolved hard geometry, amber is process review, grey is unassigned display evidence.'},
+       'setups':[dict(s,part_node=nodes['part'],remaining_node=nodes.get('remaining'),review_node=nodes.get('remaining_review'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
        'regions':regions,'issues':c['issues'],'remaining_material':c['remaining_material'],'thin_sections':c['thin_sections'],'questions':c['optimisation_questions'],'limits':c['limitations'],
        'drawing':{'provided':False,'status':'Required to confirm threads, coating, fits and inspection limits.'}}
     p['name']=c['name'].replace('manufacturing','').replace('_',' ').strip()
@@ -168,7 +255,15 @@ def build_part(source,out,rates_path):
     if any(i.get('process_review') for i in c['issues']):p['questions'].insert(0,'Which gear-cutting process can form the numbered tooth edges, with verified setup, tool and cycle time?')
     if pending_faces:p['questions'].insert(0,'Which thread designation, core drill, tap reach and gauge apply to the numbered periodic bore details? Confirm from the drawing; do not enlarge them as milling corners.')
     p['internal_turning']=c.get('internal_turning',{});p['indexing']=c.get('indexing',{});p['process_tools']=c.get('process_tools',c['input']['cutters']);p['resolution']=c['resolution'];p['sampling_specks']=c.get('sampling_specks',[])
-    p=route(p,c,m,t,rates);p['split_comparison']=propose(p,c,m,t,rates)
+    if c.get('gear_scope'):
+        p['gear_cutting_review']=c['gear_cutting_review']
+        p['gear_scope']=c['gear_scope']
+    if c.get('turning_residual_proofs'):
+        p['turning_residual_proofs']=c['turning_residual_proofs']
+    p=route(p,c,m,t,rates)
+    from ..engine import _plain_verdict
+    _plain_verdict(p)
+    p['split_comparison']=propose(p,c,m,t,rates)
     if p['split_comparison']['evaluated']:
         out.mkdir(parents=True,exist_ok=True);picture(p,t,out/'split.png');p['split_comparison']['picture_uri']='data:image/png;base64,'+base64.b64encode((out/'split.png').read_bytes()).decode()
     p['page_build_seconds']=time.perf_counter()-start
@@ -178,7 +273,7 @@ def build_part(source,out,rates_path):
     lines=[f"# {p['name']} â€” one-part route",'',f"Geometry: **{p['verdict']}**. Planning assumptions; drawing and fixture review pending.",'',
            '| # | Operation | Provenance | Setup / tool | Minutes lowâ€“high |','|---:|---|---|---|---:|']
     for o in p['route']:
-        estimate=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] else 'Unresolved / alternative'
+        estimate=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] and o.get('minutes') else 'Unestimated / alternative'
         lines.append(f"| {o['sequence']} | {o['title']} | {o['source']}; time assumed | {o['setup'] or 'â€”'} / {o['tool'] or 'â€”'} | {estimate} |")
     total=(f"Total: {p['estimate']['minutes']['low']:.0f}â€“{p['estimate']['minutes']['high']:.0f} min; nominal {p['estimate']['minutes']['nominal']:.1f} min."
            if p['estimate']['route_complete'] else
@@ -186,13 +281,15 @@ def build_part(source,out,rates_path):
     lines+=['',p['estimate']['uncertainty'],'',f"Included: {p['estimate']['operation_count']} operations, {p['estimate']['setup_count']} setups, {p['estimate']['tool_count']} unique cutting tools.",
             '',total,
             '', 'Owner cost is in owner part.json only. No monetary values in this route sheet.', '', '## Operation notes','']
+    if p['estimate'].get('without_teeth'):
+        lines.insert(lines.index(total)+1,'Gear teeth and associated bulk stock removal are excluded from all estimated totals.')
     lines += [f"- {o['id']}: {o['note']}" for o in p['route']]
     atomic(out/'ROUTE.md',('\n'.join(lines)+'\n').encode())
     strategy=[f"# {p['name']} â€” machining strategy",'',f"**{p['verdict']}**. Selected planning stock: {p['stock']['form']}; one part; cutting data assumed in rates.json.",'','| Setup / side up | Tool | Operation / regions | Depth mm | Minutes lowâ€“high |','|---|---|---|---:|---:|']
     for o in p['route']:
         if not o['tool']:continue
         depth='â€”' if o['depth_mm'] is None else f"{o['depth_mm']:.2f}"
-        minutes=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] else 'From drawing / excluded'
+        minutes=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] and o.get('minutes') else 'From drawing / unestimated'
         strategy.append(f"| {o['setup']} / {o['side_up']} | {o['tool']} | {o['title']} / {', '.join(o['regions'])} | {depth} | {minutes} |")
     strategy+=['','Numbers include allocated handling for included operations; see ROUTE.md for stock routes and completeness. Geometry reach is screening, not an NC path.','','Numbered places:']+[f"- {i['id']}: {i['kind']} â€” {i.get('severity','check')} at {i['point_mm']} mm." for i in p['issues']]
     strategy+=['','Questions only:']+['- '+q for q in p['questions']]

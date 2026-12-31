@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import { Box3, Group, type Mesh, type Object3D } from 'three';
 import { makeGltfLoader, type ObjectSceneAdapter, type PartGroup } from '../../viewer3d';
-import ModelCanvas, { type ModelCanvasHandle } from '../../viewer3d/internal/ModelCanvas';
+import { ModelCanvas, type ModelCanvasHandle } from '../../viewer3d';
 import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { machiningText } from '../machiningText';
-import { completedVersion, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst, type Interval } from '../machiningLogic';
+import { completedVersion, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, operationForRegion, regionNames, verdictInfo, worst, type Interval, type MachiningIssue, type IssueGroup } from '../machiningLogic';
 
 export interface MachiningPartSummary {
   id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
@@ -18,16 +18,18 @@ export interface MachiningModel {
 export interface MachiningPartRecord {
   id?: string; name?: string; verdict?: string;
   selected_stock_variant?: string; stock?: { axis?: number[] };
-  estimate?: { minutes?: Interval | null; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
-  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; tool?: string; included?: boolean; regions?: string[]; minutes?: Interval }>;
+  estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
+  route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; tool?: string; included?: boolean; required?: boolean; regions?: string[]; minutes?: Interval | null }>;
   regions?: Array<{ id: string; mesh_node?: string; route_operations?: string[] }>;
-  issues?: Array<{ id: string; kind: string; feature?: string; location?: string; explanation?: string; reason?: string; diagnosis?: string; point_mm?: [number, number, number] }>;
+  issues?: MachiningIssue[];
+  gear_scope?: { kind: string; tooth_count: number; scope: string };
 }
 type List = { models: MachiningModel[]; can_edit?: boolean };
 const verdict = (raw: string | undefined, count: number, t: (key: string, vars?: Record<string, unknown>) => string) => {
   const info = verdictInfo({ verdict: raw, issue_count: count || undefined });
   if (info.kind === 'unchecked') return t('machining.couldNotCheck', { reason: plainReason(raw, t) });
   if (info.kind === 'error') return t('machining.cannot', { count: info.count });
+  if (info.kind === 'neutral') return t('machining.gearNeutral');
   if (info.tool) return t('machining.smallCutter', { tool: info.tool });
   if (info.kind === 'warning') return t('machining.lookHere', { count: info.count });
   if (info.kind === 'success') return t('machining.canBeMade');
@@ -35,7 +37,17 @@ const verdict = (raw: string | undefined, count: number, t: (key: string, vars?:
 };
 const tone = (raw?: string): 'success'|'warning'|'error'|'default' => {
   const kind = verdictInfo({ verdict: raw }).kind;
-  return kind === 'unknown' || kind === 'unchecked' ? 'default' : kind;
+  return kind === 'unknown' || kind === 'unchecked' || kind === 'neutral' ? 'default' : kind;
+};
+const issueLabel = (group: IssueGroup, t: (key:string, vars?:Record<string,unknown>)=>string): string => {
+  const vars = {count:group.count, diameter:group.diameter_mm};
+  if (group.feature_kind === 'pin_groove' && group.closed_ends && group.diameter_mm != null) return t('machining.pinGrooveClosed', vars);
+  if (group.feature_kind === 'peripheral_rectangular_slot') return t('machining.rectangularSlot', vars);
+  if (group.feature_kind === 'planar_recess') return t('machining.planarRecess', vars);
+  const first = group.issues[0];
+  const kindLabels: Record<string,string> = { swept_residual:'remainingMaterial', sharp_concave_edge:'sharpInsideCorner', annular_process_review:'annularReview', turning_process_review:'turningReview' };
+  const label = first.feature ?? (kindLabels[first.kind] ? t(`machining.${kindLabels[first.kind]}`) : first.kind.replace(/_/g, ' '));
+  return `${label}${group.count > 1 ? ` × ${group.count}` : ''}`;
 };
 const memory = (id: string) => `machining.${id}`;
 const plainReason = (raw: string | undefined, t: (key: string, vars?: Record<string, unknown>) => string, state?: string) => t(`machining.${machiningReasonKey(raw, state)}`);
@@ -75,6 +87,8 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [error, setError] = useState('');
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
   const [showCandidates, setShowCandidates] = useState(() => readView(`${memory(projectId)}.candidates`, (value) => typeof value === 'boolean' ? value : null) ?? false);
+  const [showAllIssues, setShowAllIssues] = useState(false);
+  const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const viewer = useRef<ModelCanvasHandle>(null);
   const model = list?.models.find((m) => m.model_id === chosen.model) ?? list?.models[0];
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
@@ -83,7 +97,13 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const editable = canEdit && list?.can_edit === true;
   const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
   const finishedVersion = model && completedVersion(model);
-  const highlight = useMemo(() => regionNames(visibleRecord?.route ?? [], selectedOp), [visibleRecord, selectedOp]);
+  const issueGroups = useMemo(() => groupMachiningIssues(visibleRecord?.issues ?? []), [visibleRecord]);
+  const highlight = useMemo(() => {
+    const names = regionNames(visibleRecord?.route ?? [], selectedOp);
+    const group = issueGroups.find((item) => item.key === selectedIssue);
+    for (const issue of group?.issues ?? []) names.add(`issue_${issue.id}`);
+    return names;
+  }, [visibleRecord, selectedOp, selectedIssue]);
   const refresh = async () => {
     try {
       const next = await developmentApi.machining(projectId) as List;
@@ -120,6 +140,8 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     const controller = new AbortController();
     setPartLoading(true);
     setSelectedOp(null);
+    setSelectedIssue(null);
+    setShowAllIssues(false);
     const load = async () => {
       try {
         const data = await developmentApi.machiningPart(projectId, model.model_id, finishedVersion, summary.id, model.result_sha256) as MachiningPartRecord;
@@ -162,7 +184,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   };
   const onSceneSelect = (name: string | null) => {
     const region = visibleRecord?.regions?.find((r) => name === r.mesh_node || name === `region:${r.id}`);
-    if (region) setSelectedOp(region.route_operations?.[0] ?? operationForRegion(visibleRecord?.route ?? [], region.id));
+    if (region) { setSelectedIssue(null); setSelectedOp(region.route_operations?.[0] ?? operationForRegion(visibleRecord?.route ?? [], region.id)); }
   };
   return <Box data-testid="project-machining" sx={{ display: 'flex', gap: 1.5, flexDirection: { xs: 'column', md: 'row' }, minHeight: 520 }}>
     <Paper sx={{ width: { xs: '100%', md: 265 }, flexShrink: 0, p: 1, bgcolor: 'var(--panel-2)' }}>
@@ -209,16 +231,17 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
       {summary?.state === 'failed' && <Alert severity="warning">{t('machining.couldNotCheck', { reason: plainReason(summary.error ?? summary.verdict, t) })}</Alert>}
       {visibleRecord && <>
         {visibleRecord.estimate?.route_complete === false && <Alert severity="warning">{t('machining.routeIncomplete')}</Alert>}
+        {verdictInfo({verdict:visibleRecord.verdict}).kind === 'neutral' && issueGroups.some((group) => group.severity !== 'info' && group.severity !== 'note' && group.severity !== 'gear') && <Alert severity="warning">{t('machining.retainedIssues', { count: issueGroups.filter((group) => group.severity !== 'info' && group.severity !== 'note' && group.severity !== 'gear').reduce((n, group) => n + group.count, 0) })}</Alert>}
         <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
           <Typography variant="h6">{visibleRecord.name ?? summary?.name}</Typography>
           <Chip color={tone(visibleRecord.verdict)} label={verdict(visibleRecord.verdict, visibleRecord.issues?.length ?? 0, t)} />
           {shownVersion !== model?.version && <Chip label={t('machining.resultVersion', { version: shownVersion })} />}
         </Stack>
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
-          <Typography>{t('machining.time')}: {worst(visibleRecord.estimate?.minutes)} min ({t('machining.assumed')})</Typography>
+          <Typography>{visibleRecord.estimate?.without_teeth ? t('machining.timeWithoutTeeth') : t('machining.time')}: {worst(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_minutes : visibleRecord.estimate?.minutes)} min ({t('machining.assumed')})</Typography>
           <Typography>{t('machining.setups')}: {visibleRecord.estimate?.setup_count ?? '—'}</Typography>
           <Typography>{t('machining.tools')}: {visibleRecord.estimate?.tool_count ?? '—'}</Typography>
-          {visibleRecord.estimate?.owner_cost?.total && <Typography>{t('machining.cost')}: {worst(visibleRecord.estimate.owner_cost.total)} {visibleRecord.estimate.owner_cost.currency ?? 'EUR'} ({t('machining.assumed')})</Typography>}
+          {(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_cost : visibleRecord.estimate?.owner_cost?.total) && <Typography>{t('machining.cost')}{visibleRecord.estimate?.without_teeth ? ` (${t('machining.withoutTeeth')})` : ''}: {worst(visibleRecord.estimate?.without_teeth ? visibleRecord.estimate?.estimated_operations_cost : visibleRecord.estimate?.owner_cost?.total)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.assumed')})</Typography>}
         </Stack>
         <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
           <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
@@ -233,18 +256,18 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             <TableCell>{t('machining.tools')}</TableCell><TableCell align="right">{t('machining.time')}</TableCell>
           </TableRow></TableHead>
           <TableBody>{(visibleRecord.route ?? []).map((op) => <TableRow hover key={op.id} selected={selectedOp === op.id}
-            onClick={() => setSelectedOp(op.id === selectedOp ? null : op.id)} sx={{ cursor: 'pointer', opacity: op.included === false ? .6 : 1 }}>
+            onClick={() => { setSelectedIssue(null); setSelectedOp(op.id === selectedOp ? null : op.id); }} sx={{ cursor: 'pointer', opacity: op.included === false && !op.required ? .6 : 1 }}>
             <TableCell>{indexedDrillingTitle(op, visibleRecord.selected_stock_variant, visibleRecord.stock?.axis, t('machining.indexedDrilling'))}</TableCell><TableCell>{op.setup ?? '—'}</TableCell>
-            <TableCell>{op.tool ?? '—'}</TableCell><TableCell align="right">{worst(op.minutes)} min</TableCell>
+            <TableCell>{op.tool ?? '—'}</TableCell><TableCell align="right">{/gear.?cutting/i.test(op.title) ? t('machining.unestimated') : op.minutes ? `${worst(op.minutes)} min` : t('machining.unestimated')}</TableCell>
           </TableRow>)}</TableBody>
         </Table></Box>
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.problems')}</Typography>
-        <Stack>{(visibleRecord.issues ?? []).map((issue) => <Button key={issue.id} size="small"
-          onClick={() => { if (issue.point_mm) viewer.current?.focus(issue.point_mm, Math.max(2, Math.max(...issue.point_mm.map(Math.abs)) * .18)); }}
+        <Stack>{(showAllIssues ? issueGroups : issueGroups.slice(0,12)).map((group) => <Tooltip key={group.key} title={group.issues.map((issue) => issue.explanation ?? issue.reason ?? issue.diagnosis).filter(Boolean).filter((value,index,all) => all.indexOf(value) === index).join(' · ')}><Button size="small"
+          onClick={() => { setSelectedIssue(group.key); setSelectedOp(null); if (group.point_mm) viewer.current?.focus(group.point_mm, Math.max(2, Math.max(...group.point_mm.map(Math.abs)) * .18)); }}
+          color={['refuse','blocked','owner_restriction'].includes(group.severity) ? 'error' : 'inherit'}
           sx={{ justifyContent: 'flex-start', textTransform: 'none', textAlign: 'left' }}>
-          {issue.id}: {issue.feature ?? issue.kind} {issue.location ?? issue.explanation ?? issue.reason ?? issue.diagnosis ?? ''}
-          {issue.point_mm ? ` · ${issue.point_mm.map((x) => x.toFixed(1)).join(', ')} mm` : ''}
-        </Button>)}</Stack>
+          {issueLabel(group,t)}
+        </Button></Tooltip>)}{issueGroups.length > 12 && <Button size="small" onClick={() => setShowAllIssues((value)=>!value)}>{showAllIssues ? t('machining.less') : t('machining.more',{count:issueGroups.length-12})}</Button>}</Stack>
       </>}
       {!loading && !visibleRecord && !partLoading && <Typography>{t('machining.noResult')}</Typography>}
     </Box>

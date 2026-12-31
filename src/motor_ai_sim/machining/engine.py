@@ -1,0 +1,97 @@
+"""Geometric machining screen and complete one-part route.
+
+Numerical and CAD dependencies load only when the isolated worker runs a job.
+The file-reading API can import this module without FreeCAD, NumPy or SciPy.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+ENGINE_VERSION = "machining-engine-4.3"
+
+
+def build_candidate(step, output, rates, config=None, name=None, design_features=None):
+    """Analyse one STEP solid and write its self-contained part and GLB files."""
+    import numpy as np
+    from .checker.freecad_adapter import load_step, export_geometry
+    from .checker.check import analyse, write_result
+    from .checker.kernel import Cutter
+    from .planner.assemble import build_part, atomic
+    from .storage import public_part
+
+    step, output = Path(step), Path(output)
+    if output.exists():
+        raise ValueError("Candidate output must be a fresh directory")
+    output.mkdir(parents=True)
+    model, triangles, face_ids = load_step(step)
+    if name:
+        model["name"] = name
+    model["design_features"] = list(design_features or [])
+    cfg = config or {}
+    cutters = [Cutter(**x) for x in cfg["cutters"]] if "cutters" in cfg else None
+    result, setups, samples = analyse(
+        model, triangles, face_ids, output, cutters=cutters,
+        allowed=cfg.get("allowed_setups"), material=cfg.get("material", "6061"),
+        pitch=cfg.get("pitch_mm", .05), stock_allowance=cfg.get("stock_allowance_mm", 1.),
+        stock_bbox=cfg.get("stock_bbox_mm"), drills=cfg.get("drills_mm"),
+        taps=cfg.get("tap_sizes"), allow_turning=False)
+    write_result(result, setups, samples, output)
+    export_geometry(output, model, triangles, face_ids)
+    np.savez_compressed(output / "witnesses.npz", **dict(zip(
+        ["points", "normals", "faces", "areas", "cutter", "setup"], samples)))
+    meta = {k: result[k] for k in ("input_sha256", "engine_source_sha256", "config_sha256")}
+    meta["witnesses_sha256"] = hashlib.sha256((output / "witnesses.npz").read_bytes()).hexdigest()
+    atomic(output / "witnesses_meta.json", json.dumps(meta).encode())
+    rates_data = json.loads(Path(rates).read_text(encoding="utf-8")) if isinstance(rates, (str, Path)) else dict(rates)
+    material = str(cfg.get("material", "6061"))
+    profiles = rates_data.get("material_profiles", {})
+    family = ("steel" if "steel" in material.lower() else
+              "aluminium" if any(x in material.lower() for x in ("aluminium", "aluminum", "6061")) else None)
+    if not family or family not in profiles:
+        raise ValueError(f"No declared machining rate profile for material: {material}")
+    rates_data.update(profiles[family])
+    rates_data["material"] = material
+    rate_path = output / "rates.snapshot.json"
+    rate_path.write_text(json.dumps(rates_data, sort_keys=True), encoding="utf-8")
+    part = build_part(output, output, rate_path)
+    _plain_verdict(part)
+    part["engine_version"] = ENGINE_VERSION
+    atomic(output / "part.json", json.dumps(part, separators=(",", ":"), allow_nan=False).encode())
+    atomic(output / "public.part.json", json.dumps(public_part(part, False), separators=(",", ":"), allow_nan=False).encode())
+    return part
+
+
+def _plain_verdict(part: dict) -> None:
+    issues = part.get("issues", [])
+    selected = next((v for v in part.get("stock_variants", []) if v.get("selected")), {})
+    turned = set(selected.get("stock", {}).get("turned_faces", []))
+    # A coaxial cone/torus is cut with a turning or chamfer tool. It cannot
+    # justify an end-mill warning merely because a witness landed on it.
+    issues = [i for i in issues if not (i.get("kind") == "sharp_concave_edge"
+              and i.get("faces") and set(i["faces"]).issubset(turned))]
+    part["issues"] = issues
+    for region in part.get("regions", []):
+        if region.get("small_cutter") and set(region.get("faces", [])).issubset(turned):
+            region["small_cutter"] = False
+    small = [r for r in part.get("regions", []) if r.get("small_cutter")]
+    hard = [i for i in issues if i.get("severity") in {"refuse", "blocked", "owner_restriction"}]
+    warnings = [i for i in issues if i not in hard and i.get("severity") not in {"info", "note"}]
+    def places(rows):
+        return len({i.get("place_id") or (f"issue_{i['id']}" if i.get('id') is not None
+                    else f"unidentified_{index}") for index,i in enumerate(rows)})
+    if hard:
+        n = places(hard)
+        part["verdict"] = f"Cannot be made: {n} {'place' if n==1 else 'places'}"
+    elif warnings:
+        n = places(warnings)
+        part["verdict"] = f"Look here: {n} {'place' if n==1 else 'places'}"
+    elif part.get("gear_scope"):
+        part["verdict"] = "Gear: teeth are cut on a gear machine, not checked here"
+    elif small:
+        names = {r.get("cutter") for r in small}
+        diameters = [float(t["diameter"]) for t in part.get("process_tools", []) if t.get("name") in names]
+        part["verdict"] = f"Needs a small cutter: D{min(diameters):g}" if diameters else "Look here: 1 place"
+    else:
+        part["verdict"] = "Can be made"

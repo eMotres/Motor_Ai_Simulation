@@ -56,6 +56,14 @@ await new Promise((r) => (m.i18n.isInitialized ? r() : m.i18n.on('initialized', 
 await m.i18n.loadLanguages(['en', 'zh-CN']);
 await m.i18n.loadNamespaces(['common', 'development']);
 
+test('machining viewer uses the public index export', () => {
+  const page = readFileSync(resolve(src, 'modules/development/components/ProjectMachining.tsx'), 'utf8');
+  const viewer = readFileSync(resolve(src, 'modules/viewer3d/index.ts'), 'utf8');
+  assert.match(page, /import \{ ModelCanvas, type ModelCanvasHandle \} from '\.\.\/\.\.\/viewer3d'/);
+  assert.match(viewer, /export \{ default as ModelCanvas \} from '\.\/internal\/ModelCanvas'/);
+  assert.match(viewer, /export type \{ ModelCanvasHandle \} from '\.\/internal\/ModelCanvas'/);
+});
+
 const locale = (lang) => JSON.parse(readFileSync(resolve(src, 'locales', lang, 'development.json'), 'utf8'));
 const commonLocale = (lang) => JSON.parse(readFileSync(resolve(src, 'locales', lang, 'common.json'), 'utf8'));
 

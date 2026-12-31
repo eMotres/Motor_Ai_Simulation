@@ -90,7 +90,7 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
 
 const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean;
   /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean;
-  /** the model and version a link named (…/model3d?item=<model>.v<number>), once */ takeLinkItem?: (projectId: string) => string | undefined; }> = ({ projectId, motors, language, controller = false, viewOnly = false, takeLinkItem }) => {
+  /** the model and version a link named (…/model3d?item=<model>.v<number>), once */ takeLinkItem?: (projectId: string) => string | undefined; onMachiningOpen?: () => void; }> = ({ projectId, motors, language, controller = false, viewOnly = false, takeLinkItem, onMachiningOpen }) => {
   // The link is held here until the editor page really stands: a first drawing of it that waits for its code is thrown away, and the link with it.
   const linkHeld = React.useRef<{ projectId: string; item?: string } | null>(null);
   const holdLinkItem = (id: string) => { if (linkHeld.current?.projectId !== id) linkHeld.current = { projectId: id, item: takeLinkItem?.(id) }; return linkHeld.current.item; };
@@ -306,7 +306,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         </Box>
       )}
 
-      {source === 'parametric' && parametric && <Suspense fallback={opening}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} takeLinkItem={holdLinkItem} onLinkOpened={linkOpened} /></Suspense>}
+      {source === 'parametric' && parametric && <Suspense fallback={opening}><ProjectCadModels key={projectId} projectId={projectId} first={parametric} language={language} row={cadRow} staff={staff} takeLinkItem={holdLinkItem} onLinkOpened={linkOpened} onMachiningOpen={onMachiningOpen} /></Suspense>}
 
       {source === 'uploaded' && (
         <>

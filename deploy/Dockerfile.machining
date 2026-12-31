@@ -1,0 +1,15 @@
+# Build from the repository root:
+# docker build -f deploy/Dockerfile.machining -t motres-machining:4 .
+FROM motres-cad:1.1.3-a82
+USER root
+# Explicitly run in the CAD image's conda environment; retain its pinned NumPy.
+RUN micromamba run -n base python -m pip install --no-cache-dir --only-binary=:all: --no-deps scipy==1.16.3 Pillow==12.0.0
+WORKDIR /app
+# The worker image uses a lightweight namespace, without the API package initializer.
+RUN mkdir -p /app/src/motor_ai_sim && printf '"""Isolated machining worker namespace."""\n' > /app/src/motor_ai_sim/__init__.py
+COPY src/motor_ai_sim/machining/ src/motor_ai_sim/machining/
+ENV PYTHONPATH=/app/src:/opt/conda/lib PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 HOME=/tmp FREECAD_USER_HOME=/tmp FREECAD_USER_DATA=/tmp FREECAD_USER_TEMP=/tmp XDG_CACHE_HOME=/tmp XDG_CONFIG_HOME=/tmp XDG_DATA_HOME=/tmp
+RUN micromamba run -n base python -c "import FreeCAD, numpy, scipy, PIL; from motor_ai_sim.machining.worker import main"
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/_entrypoint.sh", "python", "-m", "motor_ai_sim.machining.worker"]
+CMD ["--models", "/models", "--files", "/files", "--out", "/out", "--poll-seconds", "15"]

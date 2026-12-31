@@ -61,6 +61,12 @@ export interface AgentPendingAction {
 }
 
 export const developmentApi = {
+  machining: (id: string) => call<unknown>('GET', `${p(id)}/machining`),
+  machiningVerdict: (id: string, model: string, version: number) => call<unknown>('GET', `${p(id)}/machining/${enc(model)}/v${String(version).padStart(4,'0')}/verdict`),
+  machiningPart: (id: string, model: string, version: number, part: string, result_sha256?: string) => call<unknown>('GET', `${p(id)}/machining/${enc(model)}/v${String(version).padStart(4,'0')}/${enc(part)}${result_sha256 ? `?result_sha256=${enc(result_sha256)}` : ''}`),
+  machiningSceneUrl: (id: string, model: string, version: number, part: string) => `${API}${p(id)}/machining/${enc(model)}/v${String(version).padStart(4,'0')}/${enc(part)}/scene.glb`,
+  requestMachining: (id: string, model: string, version: number) => call<unknown>('POST', `${p(id)}/machining/${enc(model)}/check`, { version }),
+  saveMachiningParts: (id: string, model: string, parts: Record<string, unknown>) => call<unknown>('PUT', `${p(id)}/machining/${enc(model)}/parts`, { parts }),
   // a 200 that is not the project list (no server answer reached the page, e.g. the app fell back to Local Mode)
   // is an error to show and retry, not a null that crashes the page (2026-10-25: "Cannot read properties of null")
   list: async () => {

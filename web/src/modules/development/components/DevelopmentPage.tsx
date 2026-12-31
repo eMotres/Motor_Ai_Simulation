@@ -52,7 +52,8 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { useAssistantPlace } from '../../../lib/assistantPlace';
   import { createFromHandoff } from '../../../lib/support';
   import ProjectDocuments from './ProjectDocuments';
-  import ProjectProductions from './ProjectProductions';
+import ProjectProductions from './ProjectProductions';
+import { machiningText } from '../machiningText';
   import ProjectModel3DTabLabel from '../../../components/model3d/ProjectModel3DTabLabel';   // tab "3D model" (owner 2026-11-22); the viewer is lazy
   import { lazy as lazyModel3d, Suspense as Model3DSuspense } from 'react';
   import { watchChunkImport as watchModel3dChunk } from '../../../lib/chunkReload';
@@ -111,8 +112,9 @@ const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../comp
 const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
 const ProjectContract = lazyContract(watchContractChunk(() => import('../../../components/contract/ProjectContract')));   // section "Contract" (owner 2026-11-22): loads when the tab opens
 const StrengthRuns = lazyModel3d(watchModel3dChunk(() => import('../../structural/StrengthRuns')));   // tab "Strength" (owner 2026-12-26)
+const ProjectMachining = lazyModel3d(watchModel3dChunk(() => import('./ProjectMachining')));   // tab "Machining" (owner 2026-12-30): the 3-D viewer loads when the tab opens
 const ProjectSchemas = lazyModel3d(watchModel3dChunk(() => import('./ProjectSchemas')));   // tab "Schemas" (owner 2026-12-26): the diagram canvas loads when the tab opens
-type ViewTab = 'specification' | 'schemas' | 'motors' | 'strength' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
+type ViewTab = 'specification' | 'schemas' | 'motors' | 'strength' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'machining' | 'contract' | 'certification';
 const DEFAULT_DRAFT: SpecDraft = { schema_version: 2, fields: {}, mission_profile: [], production: {} };
 /** The ONE progress number everywhere (owner 2026-11-06): the required fields ANSWERED of all required.  A field marked "Answer later" is not
  *  answered; `filled_required` of the API counts it, so it is only the fallback of an answer that has no `answered`. */
@@ -907,6 +909,7 @@ export default function DevelopmentPage() {
   // ONE row above the content (owner 2026-12-28): subprojects and motors at the left, the settings of the project at the right.  The name stands in the
   // header row beside the sub-tabs.  The model editor has no such row: a press on a subproject there left the model (owner 2026-12-29).
   const motorStrip = stripContextFor({ tab: 'development', project: stripProject?.id === selected.id ? stripProject : null, production: null });
+  const canMachining = canManageGlobally || selected.members.some((member) => member.email === user?.email && member.role === 'engineer');
   const family = <ProjectFamily project={selected} projects={projects} staff={canManageGlobally} busy={busy} onOpen={(p) => void loadProject(p)} onParent={(id) => void submitParent(id)} ct={ct} />;
   return <Box sx={{ px: 2, py: 1, overflowY: 'auto', height: '100%', width: '100%' }}>
     {view !== 'model3d' && <Box data-testid="project-bar" sx={{ display: 'flex', alignItems: 'center', columnGap: 1, rowGap: 0.5, mb: 1, flexWrap: 'wrap' }}>
@@ -934,6 +937,7 @@ export default function DevelopmentPage() {
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
         { id: 'model3d' as const, label: <ProjectModel3DTabLabel /> },   // the SAME viewer as Configure (owner 2026-11-22)
+        ...(canMachining ? [{ id: 'machining' as const, label: machiningText(i18n.language,'tab',undefined,()=>tr('tabs.machining')) }] : []),
         ...(hasProductionView(productions) || (canManageProjectMotors && !isMotorProject) ? [{ id: 'production' as const, label: tr('tabs.production') }] : []),
         // the quote an admin shared (owner 2026-11-03): read-only, for the project's members (the server decides who may read it)
         ...(selected.quote_shared ? [{ id: 'quote' as const, label: tr('tabs.quote') }] : []),
@@ -1027,7 +1031,8 @@ export default function DevelopmentPage() {
     {view === 'strength' && strengthVisible && <Model3DSuspense fallback={<CircularProgress size={18} />}><StrengthRuns projectId={selected.id} simulations={tabVisible('mechanical', { signedIn: true, fullUI: hasSimulationUI(enforced, isAdmin, role), isAdmin, canSolve })} /></Model3DSuspense>}
     {view === 'schemas' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectSchemas key={selected.id} projectId={selected.id} projectTitle={selected.title} language={i18n.language} takeLinkItem={() => { const id = linkSchema.current; linkSchema.current = ''; return id; }} t={tr} /></Model3DSuspense>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} takeLinkItem={(id) => { const l = linkItem.current; if (l?.id !== id) return undefined; linkItem.current = null; return l.item; }} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
-    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} takeLinkItem={(id) => { const l = linkModel.current; if (l?.id !== id) return undefined; linkModel.current = null; return l.item; }} /></Model3DSuspense>}
+    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} takeLinkItem={(id) => { const l = linkModel.current; if (l?.id !== id) return undefined; linkModel.current = null; return l.item; }} onMachiningOpen={() => void openTab('machining')} /></Model3DSuspense>}
+    {view === 'machining' && canMachining && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectMachining projectId={selected.id} t={tr} language={i18n.language} canEdit={canEditProject || canManageGlobally} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}
@@ -1066,7 +1071,7 @@ export default function DevelopmentPage() {
   </Box>;
 }
 /** Staff name the project and the customer organisation; a customer gives (optionally) its company.  The server always generates the id. */
-function CreateDialog({ open, busy, error, staff, title, org, id, type, onTitle, onOrg, onId, onType, onClose, onSubmit, t, ct }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>{t('newProject')}<HelpTip title={t(staff ? 'newProjectTipStaff' : 'newProjectTip')} /></DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}>{staff && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><TextField select fullWidth label={ct('type.label')} value={type} onChange={(e) => onType(e.target.value as ProjectType)} inputProps={{ 'data-testid': 'new-project-type' }}>{PROJECT_TYPES.map((v) => <MenuItem key={v} value={v}><Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}><ProjectTypeIcon type={v} size={16} />{ct(`type.${v}`)}</Box></MenuItem>)}</TextField><HelpTip title={ct('type.createTip')} /></Box>}{staff && <TextField label={t('projectTitle')} value={title} onChange={(e) => onTitle(e.target.value)} autoFocus inputProps={{ maxLength: 120 }} />}<TextField label={staff ? t('customerOrg') : t('yourCompany')} value={org} onChange={(e) => onOrg(e.target.value)} inputProps={{ maxLength: 120 }} />{error && <Alert severity="error" data-testid="new-project-error">{error}</Alert>}</Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !createReady(staff, { title, org, id })} onClick={onSubmit}>{t('create')}</Button></DialogActions></Dialog>; }
+function CreateDialog({ open, busy, error, staff, title, org, id, type, onTitle, onOrg, onType, onClose, onSubmit, t, ct }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>{t('newProject')}<HelpTip title={t(staff ? 'newProjectTipStaff' : 'newProjectTip')} /></DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}>{staff && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><TextField select fullWidth label={ct('type.label')} value={type} onChange={(e) => onType(e.target.value as ProjectType)} inputProps={{ 'data-testid': 'new-project-type' }}>{PROJECT_TYPES.map((v) => <MenuItem key={v} value={v}><Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}><ProjectTypeIcon type={v} size={16} />{ct(`type.${v}`)}</Box></MenuItem>)}</TextField><HelpTip title={ct('type.createTip')} /></Box>}{staff && <TextField label={t('projectTitle')} value={title} onChange={(e) => onTitle(e.target.value)} autoFocus inputProps={{ maxLength: 120 }} />}<TextField label={staff ? t('customerOrg') : t('yourCompany')} value={org} onChange={(e) => onOrg(e.target.value)} inputProps={{ maxLength: 120 }} />{error && <Alert severity="error" data-testid="new-project-error">{error}</Alert>}</Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !createReady(staff, { title, org, id })} onClick={onSubmit}>{t('create')}</Button></DialogActions></Dialog>; }
 /** Staff give a project its name; from then on it no longer follows the specification (the server clears `auto_title`). */
 /** The project type of an open project (admins only): Motor / Controller / Propeller / Other; a change is confirmed first. */
 function ProjectTypeSelect({ value, busy, onChange, ct }: { value: ProjectType; busy: boolean; onChange: (v: ProjectType) => void; ct: (key: string) => string }) {

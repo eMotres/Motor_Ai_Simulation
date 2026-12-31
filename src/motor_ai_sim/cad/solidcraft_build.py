@@ -143,11 +143,18 @@ def _without_empty(value: Any) -> Any:
     return [_without_empty(item) for item in value] if isinstance(value, list) else value
 
 
+def _format_number(design: Dict[str, Any]) -> int:
+    """104 of "solidcraft/104"; -1 where the design does not say it."""
+    name, _, number = str(design.get("format") or "").partition("/")
+    return int(number) if name == "solidcraft" and number.isdigit() else -1
+
+
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     """Is the design inside the packed file the stored one?  Some things may differ: the name, which the program takes from the file,
     the place of imported solids, components, meshes and drawing sheets, which stand beside the design and not inside it, and the last
     digits of a mesh colour, which the program keeps in single precision.  So may empty lists and objects, written out or left away, and
-    the list of a step's own parameters where the stored step has none."""
+    the list of a step's own parameters where the stored step has none, a newer number of the file format, and the marks a newer program
+    puts on steps saved by an older one."""
     with zipfile.ZipFile(packed) as z:
         inside = json.loads(z.read("document.json"))
         for step in inside.get("features") or ():
@@ -174,7 +181,10 @@ def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     for mine, theirs in zip(stored.get("features") or (), inside.get("features") or ()):
         if isinstance(mine, dict) and isinstance(theirs, dict) and "param_names" not in mine and not taken & set(theirs.get("param_names") or ()):
             theirs.pop("param_names", None)        # the program gives a step without names of its own the next free ones
-    return _without_empty(_with_single_colors({**inside, "name": ""})) == _without_empty(_with_single_colors({**stored, "name": ""}))
+    if _format_number(inside) < _format_number(stored):
+        return False                           # an older program cannot hold a newer design
+    plain = lambda design: _without_empty(_with_single_colors({**SC.without_old_file_marks(design), "name": "", "format": ""}))
+    return plain(inside) == plain(stored)
 
 
 def pack(model: str, out: str, cli: Optional[str] = None) -> Dict[str, Any]:

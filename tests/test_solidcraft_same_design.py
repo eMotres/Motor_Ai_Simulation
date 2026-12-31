@@ -75,3 +75,14 @@ def test_any_other_difference_refuses_the_copy(tmp_path, change):
 def test_an_unknown_mesh_form_is_an_error(tmp_path, data):
     with pytest.raises(ValueError):
         _same_design(STORED, packed(tmp_path / "a.sc", lambda d, b: b.update({"blobs/m.mesh": data})))
+
+
+def test_a_newer_file_format_and_its_marks_are_the_same_design(tmp_path):
+    old = {**STORED, "format": "solidcraft/104"}
+
+    def newer(value=True, number=108):
+        return lambda d, b: (d.update(format="solidcraft/%d" % number), d["features"][2].update(exact_box_pick=value))
+    assert _same_design(old, packed(tmp_path / "a.sc", newer())) is True
+    assert _same_design(old, packed(tmp_path / "b.sc", newer(value=3))) is False
+    assert _same_design(old, packed(tmp_path / "c.sc", newer(number=96))) is False
+    assert _same_design(old, packed(tmp_path / "d.sc", lambda d, b: (newer()(d, b), d["features"][2].update(targets=["Cap"])))) is False

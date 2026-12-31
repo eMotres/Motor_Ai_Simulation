@@ -32,6 +32,18 @@ def same_program(found: Any, wanted: str = PINNED_VERSION) -> bool:
     return found == wanted or (wanted == PINNED_VERSION and found in STILL_OPENED)
 
 
+#: what 0.78 writes into the steps of a design saved by an earlier version, only as ``true``: "this pick was stored the old way".  It says how the
+#: file is read, no size and no shape: every stored model gives the same bodies with and without it.
+OLD_FILE_MARKS = frozenset({"guessed_side_names", "exact_box_pick", "to_guessed_end"})
+
+
+def without_old_file_marks(value: Any) -> Any:
+    """The value without those marks; one that is not ``true`` stays and is compared like any other value."""
+    if isinstance(value, dict):
+        return {key: without_old_file_marks(item) for key, item in value.items() if not (key in OLD_FILE_MARKS and item is True)}
+    return [without_old_file_marks(item) for item in value] if isinstance(value, list) else value
+
+
 FILES_SCHEMA = "motres-solidcraft-files/1"
 WHOLE_PACKING_REVISION = 2
 DEFAULT_TIMEOUT_S = 600

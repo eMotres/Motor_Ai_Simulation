@@ -487,7 +487,7 @@
     "releaseConfirm": "释放 {holder} 的领用?其对 {motor} 的工作副本将被丢弃;目录不会改变。"
   },
   "cadEditor": {
-    "title": "模型编辑器 (SolidCraft 0.75.0)",
+    "title": "模型编辑器 (SolidCraft 0.78.0)",
     "parameters": "参数",
     "fetchOnce": "首次加载约需下载 107 MB，之后会缓存。",
     "packedPreparingSeconds": "版本 {target} 正在准备（{seconds} 秒，通常约需一分钟）。",

@@ -3,11 +3,11 @@
 # Its OWN image: python + numpy + the one program file, no FreeCAD, nothing of the application's solver.
 # Build from the REPO ROOT with a second context that holds the program (0.5 GB, not in this repository):
 #   docker build -f deploy/Dockerfile.solidcraft --build-context solidcraft=<folder with solidcraft-cli> \
-#     --build-arg GIT_SHA=$(git rev-parse HEAD) -t motres-solidcraft:0.75.0-<tag> .
+#     --build-arg GIT_SHA=$(git rev-parse HEAD) -t motres-solidcraft:0.78.0-<tag> .
 # The build fails when the program is not the pinned one.  Run it as deploy/systemd/motres-solidcraft.service does.
 FROM debian:12-slim
-ARG SOLIDCRAFT_VERSION=0.75.0
-ARG SOLIDCRAFT_SHA256=5be996abbcf045e3bf942070857447320dcde81f9880d817359af54a037a72cb
+ARG SOLIDCRAFT_VERSION=0.78.0
+ARG SOLIDCRAFT_SHA256=d3544560acc3ee24b7efb5f54087123302719b19d530272d0a607014293ef0f2
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-numpy && rm -rf /var/lib/apt/lists/*
 COPY --from=solidcraft --chmod=755 solidcraft-cli /usr/local/bin/solidcraft-cli
 RUN echo "${SOLIDCRAFT_SHA256}  /usr/local/bin/solidcraft-cli" | sha256sum -c - \

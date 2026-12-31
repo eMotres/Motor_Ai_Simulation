@@ -428,6 +428,9 @@ _IGNORE = {"id", "uuid", "version", "format_version", "program_version",
            "created", "modified", "timestamp", "index", "order",
            "feature_ids",
            "error", "warning", "status", "display", "visible", "selected"}
+# Written by SolidCraft 0.78 into steps saved by an earlier version ("this pick was stored the old way"), only as true: no size and no shape.
+# The same list as solidcraft.OLD_FILE_MARKS (a test compares them); this module imports nothing of the application.
+OLD_FILE_MARKS = frozenset({"guessed_side_names", "exact_box_pick", "to_guessed_end"})
 _CORE_COMPONENTS = frozenset({"stator", "rotor", "magnet"})
 _CORE_FEATURES = frozenset({"statorsheet", "magnetslice", "rotorpack",
                             "pocket", "rotor pockets"})
@@ -489,7 +492,7 @@ def _canonical(value: Any, refs: dict[str, str], unresolved: list[str]) -> Any:
     if isinstance(value, dict):
         out = {}
         for key, item in sorted(value.items()):
-            if key in _IGNORE:
+            if key in _IGNORE or (key in OLD_FILE_MARKS and item is True):
                 continue
             if (key in {"component", "owner", "references", "refs", "sketch", "target", "tools", "bodies",
                         "body_names", "requested_body_names", "edge_names", "param_names"}

@@ -2,7 +2,7 @@
 # a time.  It is not connected to motres-cad-rebuild: neither waits for the other.
 # Before the first start:
 #   install -d -o 10001 -g 10001 /srv/motres/shared/cad_editor/files
-#   echo motres-solidcraft:0.75.0-<tag> > /etc/motres/solidcraft-image
+#   echo motres-solidcraft:0.78.0-<tag> > /etc/motres/solidcraft-image
 # Limits: measured peak of the largest model (937 bodies) is in docs/SOLIDCRAFT_MODEL_STANDARD.md; the time limit of a build (15 min)
 # is in the worker.  A build that needs more memory is stopped and shown as failed after the third try.
 [Unit]

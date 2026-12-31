@@ -8,7 +8,7 @@ if [[ $# -ne 2 || ! -f $1 || ! $2 =~ ^[[:xdigit:]]{64}$ ]]; then
 fi
 zip_file=$1
 expected=${2,,}
-version=0.75.0
+version=0.78.0
 root=/srv/motres/web/cad-editor
 target="$root/$version"
 actual=$(sha256sum -- "$zip_file" | awk '{print tolower($1)}')

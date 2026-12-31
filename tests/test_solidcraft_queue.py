@@ -248,11 +248,13 @@ def test_the_newest_design_is_packed_once_beside_its_files(store, capsys, monkey
     Q.one_pass(models, out, cli)
     assert Q.to_pack(models, out) == [] and stored.read_text() == DESIGN and sorted(f.name for f in (models / "m1").iterdir()) == ["model.json", "v0001.sc"]
     sha = hashlib.sha256(DESIGN.encode()).hexdigest()
-    path, held, own = Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0")
+    path, held, own = Q.packed_file(out, "m1", "v0001.sc", sha, "0.78.0")
     assert hashlib.sha256(path.read_bytes()).hexdigest() == held
-    assert Q.packed_file(out, "m1", "v0001.sc", "0" * 64, "0.75.0") is None          # another design
+    assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.75.0") is None                 # a newer copy is not given to an older program
+    assert Q.SC.same_program("0.75.0") and not Q.SC.same_program("0.74.0") and not Q.SC.same_program(None) and not Q.SC.same_program("0.78.0", "0.75.0")
+    assert Q.packed_file(out, "m1", "v0001.sc", "0" * 64, "0.78.0") is None          # another design
     assert Q.packed_file(out, "m1", "v0001.sc", sha, "0.76.0") is None               # another program than the editor's
-    assert Q.packed_file(out, "m1", "v0002.sc", sha, "0.75.0") is None and Q.packed_file(out, "..", "v0001.sc", sha, "0.75.0") is None
+    assert Q.packed_file(out, "m1", "v0002.sc", sha, "0.78.0") is None and Q.packed_file(out, "..", "v0001.sc", sha, "0.78.0") is None
     for n in (2, 3):                                                                 # only the two newest keep it, all keep their files
         (models / "m1" / ("v%04d.sc" % n)).write_text(DESIGN)
         Q.one_pass(models, out, cli)
@@ -374,7 +376,7 @@ def test_routes_for_administrators_only(store, page):
     assert view.content[:4] == b"glTF" and view.headers["etag"] == '"%s"' % got["view_sha256"]
     assert c.get(base + "/view.glb", headers={**ok, "If-None-Match": view.headers["etag"]}).status_code == 304
     step = c.get(base + "/model.step", headers=ok)
-    assert step.status_code == 200 and b"Download ID" in step.content and b"SolidCraft 0.75.0" in step.content and b"FreeCAD" not in step.content
+    assert step.status_code == 200 and b"Download ID" in step.content and b"SolidCraft 0.78.0" in step.content and b"FreeCAD" not in step.content
     assert len(logged) == 1 and logged[0]["source_file"] == "m1/v0001.sc" and logged[0]["motor_id"] == "m1"
     assert c.get(base + "/files?config=c", headers=ok).status_code == 200 and c.get(base + "/files?config=x", headers=ok).status_code == 404
     assert c.get(base.replace("v0001", "v0009") + "/files", headers=ok).status_code == 404

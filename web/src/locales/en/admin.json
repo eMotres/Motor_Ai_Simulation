@@ -487,7 +487,7 @@
     "releaseConfirm": "Release the take of {holder}? Their working copy of {motor} is dropped; the catalogue is not changed."
   },
   "cadEditor": {
-    "title": "Model editor (SolidCraft 0.75.0)",
+    "title": "Model editor (SolidCraft 0.78.0)",
     "parameters": "Parameters",
     "fetchOnce": "About 107 MB are fetched once before the first load.",
     "packedPreparingSeconds": "Version {target} is being prepared ({seconds} s, usually about a minute).",

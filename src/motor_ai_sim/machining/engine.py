@@ -40,6 +40,8 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
         stock_bbox=cfg.get("stock_bbox_mm"), drills=cfg.get("drills_mm"),
         taps=[], allow_turning=False, catalogue=catalogue)
     write_result(result, setups, samples, output)
+    np.savez_compressed(output/'tool_reach.npz',**{
+        f'{si}_{ti}':mask for si,setup in enumerate(setups) for ti,mask in setup.get('tool_reach',{}).items()})
     export_geometry(output, model, triangles, face_ids)
     np.savez_compressed(output / "witnesses.npz", **dict(zip(
         ["points", "normals", "faces", "areas", "cutter", "setup"], samples)))
@@ -66,13 +68,14 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     part["machine"] = catalogue["machine"]
     part["resolution"] = result["resolution"]
     part["tool_notes"] = result.get("tool_notes", [])
+    part["setup_notes"] = result.get("setup_notes", [])
     atomic(output / "part.json", json.dumps(part, separators=(",", ":"), allow_nan=False).encode())
     atomic(output / "public.part.json", json.dumps(public_part(part, False), separators=(",", ":"), allow_nan=False).encode())
     return part
 
 
 def _plain_verdict(part: dict) -> None:
-    issues = part.get("issues", [])
+    issues = [i for i in part.get("issues", []) if i.get("length_mm",1)>=.05]
     selected = next((v for v in part.get("stock_variants", []) if v.get("selected")), {})
     turned = set(selected.get("stock", {}).get("turned_faces", []))
     # A coaxial cone/torus is cut with a turning or chamfer tool. It cannot
@@ -84,6 +87,7 @@ def _plain_verdict(part: dict) -> None:
         if region.get("small_cutter") and set(region.get("faces", [])).issubset(turned):
             region["small_cutter"] = False
     small = [r for r in part.get("regions", []) if r.get("small_cutter")]
+    requirements=part.get("tool_requirements",[])
     hard = [i for i in issues if i.get("severity") in {"refuse", "blocked", "owner_restriction"}]
     warnings = [i for i in issues if i not in hard and i.get("severity") not in {"info", "note"}]
     def places(rows):
@@ -97,9 +101,10 @@ def _plain_verdict(part: dict) -> None:
         part["verdict"] = f"Look here: {n} {'place' if n==1 else 'places'}"
     elif part.get("gear_scope"):
         part["verdict"] = "Gear: teeth are cut on a gear machine, not checked here"
-    elif small:
+    elif small or requirements:
         names = {r.get("cutter") for r in small}
         diameters = [float(t["diameter"]) for t in part.get("process_tools", []) if t.get("name") in names]
-        part["verdict"] = "Needs a small cutter: " + "; ".join(sorted(n for n in names if n)) if diameters else "Look here: 1 place"
+        diameters += [r["diameter_mm"] for r in requirements]
+        part["verdict"] = f"Needs a small cutter: D{min(diameters):g}" if diameters else "Look here: 1 place"
     else:
         part["verdict"] = "Can be made"

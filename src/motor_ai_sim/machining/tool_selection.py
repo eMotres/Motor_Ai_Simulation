@@ -3,6 +3,11 @@ import math
 import re
 
 
+def minimum_grip(shank):
+    """Usual minimum grip, an installation assumption in mm (not maker data)."""
+    return max(2.5*float(shank),12.)
+
+
 def matching_collet(catalogue, shank):
     return next((r for r in catalogue['tools'] if r['enabled'] and r['kind']=='collet'
                  and r.get('collet_size')==catalogue['machine']['collet_size']
@@ -36,8 +41,35 @@ def stickout_requirements(grid, points, tool, steps=None):
 
 
 def needed_stickout(grid, points, tool, steps=None):
-    values=stickout_requirements(grid,points,tool,steps)
-    return float(values.max()) if len(values) else tool.flute_length
+    """Maximum pose requirement, reusing an exact local maximum when bounded.
+
+    Most operations reach the global height bound at their deepest contact.
+    Avoid building a whole wide-holder map just to reduce it to one number.
+    After 32 unresolved poses, use the existing full-map calculation.
+    """
+    import numpy as np
+    points=np.asarray(points)
+    if not len(points):return tool.flute_length
+    if getattr(grid,'parent',None) is not None:
+        return float(stickout_requirements(grid,points,tool,steps).max())
+    q=points@grid.frame.T;order=np.argsort(q[:,2]);height=grid.height
+    need=float(tool.flute_length)
+    for diameter,offset in (steps or tool.holder_steps):
+        radius=diameter/(2*grid.pitch);count=0
+        for index in order:
+            if grid.top-q[index,2]+1.-offset<=need:break
+            ix,iy=np.rint((q[index,:2]-grid.origin)/grid.pitch).astype(int)
+            if not (0<=ix<height.shape[1] and 0<=iy<height.shape[0]):continue
+            if count>=32:
+                return float(stickout_requirements(grid,points,tool,steps).max())
+            count+=1;pad=int(math.ceil(radius))
+            x0=max(0,ix-pad);x1=min(height.shape[1],ix+pad+1)
+            y0=max(0,iy-pad);y1=min(height.shape[0],iy+pad+1)
+            x=np.arange(x0,x1)-ix;y=np.arange(y0,y1)-iy
+            disk=x[None,:]**2+y[:,None]**2<=radius**2
+            high=float(height[y0:y1,x0:x1][disk].max(initial=-np.inf))
+            need=max(need,high-q[index,2]+1.-offset)
+    return need
 
 
 def preselect(cutters, model, grid, points, normals, stock_top, limit=8):
@@ -47,7 +79,9 @@ def preselect(cutters, model, grid, points, normals, stock_top, limit=8):
     diameters share grid dilation maps. Full geometry remains authoritative.
     """
     import numpy as np
-    depth=stock_top-np.asarray(points)@grid.frame[2]
+    # The neck/shank envelope tests the remaining walls after roughing.
+    # Raw stock height is not a flute engagement length.
+    depth=np.zeros(len(points))
     facing=np.asarray(normals)@grid.frame[2]>=-.03
     groups={}
     radii={round(float(f.get('minor_radius_mm',0)),6) for f in model['faces'] if f['type']=='Toroid'}
@@ -61,7 +95,7 @@ def preselect(cutters, model, grid, points, normals, stock_top, limit=8):
             feasible=facing&(depth<=c.reach+1e-7)
             q=np.asarray(points)@grid.frame.T
             for diameter,offset in [(c.neck_diameter,c.flute_length),(c.shank_diameter,c.reach)]:
-                if offset>=c.reach:continue
+                if offset>=grid.top-grid.bottom:continue
                 high=obstacle_height(grid,points,diameter/2)
                 feasible &= high<=q[:,2]+offset+.04
             # Preselection uses the containing height bound only. Computing
@@ -118,7 +152,7 @@ def process_tool(catalogue, material, kind, *, diameter=None, depth=None,
         if kind in ('tap','thread_mill','reamer','drill','chamfer'):
             if not matching_collet(catalogue,row.get('shank_mm')):continue
             length=row.get('overall_length_mm')
-            if not length or (depth is not None and depth>length-catalogue['machine']['clamping_length_mm']):continue
+            if not length or (depth is not None and depth>length-minimum_grip(row['shank_mm'])):continue
         found.append(row)
     return min(found,key=lambda r:(r.get('reach_mm') or r.get('flute_length_mm') or math.inf,r['id']),default=None)
 

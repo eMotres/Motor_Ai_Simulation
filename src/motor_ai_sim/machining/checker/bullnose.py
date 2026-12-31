@@ -10,7 +10,7 @@ def bullnose_contacts(model,setups,samples,tool):
     for si,s in enumerate(setups):
         if s.get('selected_tool_indices') is not None and not any(r['cutter']==tool.name for r in s['cutter_coverage']):continue
         grid=s['grid'];d=grid.frame[2];q=ps@grid.frame.T;n=ns@grid.frame.T
-        indices=np.flatnonzero(np.isin(fs,face_ids)&(n[:,2]>=-.001)&(s['stock_top_mm']-q[:,2]<=tool.reach))
+        indices=np.flatnonzero(np.isin(fs,face_ids)&(n[:,2]>=-.001)&(True if tool.catalogue_id else s['stock_top_mm']-q[:,2]<=tool.reach))
         for i in indices:
             radial=np.linalg.norm(n[i,:2]);unit=n[i,:2]/max(radial,1e-12)
             center=q[i,:2]+(1+radial)*unit;tip=q[i,2]-(1-n[i,2])

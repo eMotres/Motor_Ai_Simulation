@@ -24,7 +24,7 @@ from .parts import normalize, part_id, propose
 from .catalogue import snapshot as tool_snapshot, digest as tool_digest
 from .storage import atomic_json, read_json
 
-LIMIT_SECONDS = 180
+LIMIT_SECONDS = 300
 LIMIT_BYTES = 4 * 1024**3
 MAX_STEP_BYTES = 2 * 1024**3
 VERSION = "machining-worker-4"
@@ -84,7 +84,7 @@ def file_hash(path: Path) -> str:
 
 def engine_hash() -> str:
     root = Path(__file__).parent
-    files = [root / "worker.py", root / "extract.py", root / "parts.py", root / "engine.py", root / "catalogue.py", root / "tool_catalogue.json", root / "tool_selection.py", root / "tool_selection.py", root / "tool_selection.py", root / "tool_selection.py", root / "tool_selection.py", root / "tool_selection.py", root / "tool_selection.py",
+    files = [root / name for name in ("worker.py", "extract.py", "parts.py", "engine.py", "catalogue.py", "tool_catalogue.json", "tool_selection.py", "thread_tools.py")] + [
              *sorted((root / "planner").glob("*.py")),
              *sorted((root / "checker").glob("*.py"))]
     h = hashlib.sha256(VERSION.encode())
@@ -279,16 +279,16 @@ def _local_features(features: list[dict], component: dict) -> list[dict]:
         if component.get("occurrence_count", 1) > 1 and occurrence is None:
             # A local feature cannot be placed against an arbitrary assembly
             # copy. Preserve its size/depth fact, but no guessed coordinates.
-            for key in ("axis", "direction", "center", "origin", "point", "position", "face"):
+            for key in ("axis", "direction", "center", "origin", "point", "position", "face", "point_mm", "center_mm", "additional_faces"):
                 item.pop(key, None)
             result.append(item)
             continue
-        for key in ("axis", "direction", "center", "origin", "point", "position", "face"):
+        for key in ("axis", "direction", "center", "origin", "point", "position", "face", "point_mm", "center_mm"):
             value = item.get(key)
             if not isinstance(value, (list, tuple)) or len(value) != 3:
                 continue
             try:
-                point = key in {"center", "origin", "point", "position", "face"}
+                point = key in {"center", "origin", "point", "position", "face", "point_mm", "center_mm"}
                 vector = [float(v) for v in value]
                 if occurrence is not None:
                     # SolidCraft feature coordinates are component-local.
@@ -302,6 +302,9 @@ def _local_features(features: list[dict], component: dict) -> list[dict]:
                 item[key] = [sum(columns[j][i] * vector[j] for j in range(3)) for i in range(3)]
             except (TypeError, ValueError, IndexError):
                 continue
+        if isinstance(item.get("additional_faces"), list):
+            item["additional_faces"] = [row["face"] for row in _local_features(
+                [{"face": point} for point in item["additional_faces"]], component)]
         result.append(item)
     return result
 

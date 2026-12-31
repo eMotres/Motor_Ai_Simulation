@@ -77,6 +77,7 @@ export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'err
   return {kind:'unknown',count};
 }
 export interface MachiningIssue {
+  tool_requirement?: {diameter_mm:number;reach_mm:number};
   id: number; kind: string; severity?: string; issue_group_key?: string; place_id?: string;
   feature_kind?: string; diameter_mm?: number; closed_ends?: boolean;
   point_mm?: [number,number,number]; feature?: string; location?: string;
@@ -140,7 +141,7 @@ export function indexedDrillingTitle(op:{title:string;type?:string;included?:boo
 export function machiningReasonKey(raw?: string, state?: string): string {
   if (state === 'too_large') return 'reasonTooLarge';
   const value = (raw ?? '').toLowerCase();
-  if (value.includes('timeout') || value.includes('timed_out') || value.includes('exceeded 180 seconds')) return 'reasonTimeout';
+  if (value.includes('timeout') || value.includes('timed_out') || /exceeded \d+ seconds/.test(value)) return 'reasonTimeout';
   if (value.includes('memory') || value.includes('out of') || value.includes('oom') || value.includes('exceeded 4 gib')) return 'reasonMemory';
   if (value.includes('material')) return 'reasonMaterial';
   if (value.includes('no_selected_parts') || value.includes('no parts') || value.includes('no_parts') || value.includes('no machined components')) return 'reasonParts';

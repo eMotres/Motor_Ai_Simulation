@@ -9,6 +9,7 @@ entry from air and all XY cutter centres, not just a selected tool path.
 from dataclasses import dataclass,field
 from itertools import combinations
 import math
+from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -142,6 +143,21 @@ class Dexel:
     parent: object = field(default=None,repr=False)
     window: object = field(default=None,repr=False)
 
+    def __getattribute__(self,name):
+        value=object.__getattribute__(self,name)
+        # Reload a read-only mapping on demand. No setup retains resident maps
+        # after its sweep; callers hold only the arrays they currently use.
+        if name=='height' and isinstance(value,Path):
+            cache=object.__getattribute__(self,'__dict__')
+            if '_height_mapping' not in cache:cache['_height_mapping']=np.load(value,mmap_mode='r',allow_pickle=False)
+            return cache['_height_mapping']
+        return value
+
+    def spill(self,folder):
+        folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+        path=folder/'height.npy';np.save(path,self.height,allow_pickle=False)
+        self.dilation_cache.clear();self.height=path
+
     def height_dilation(self,radius):
         if self.parent is not None:
             ya,yb,xa,xb=self.window
@@ -149,7 +165,13 @@ class Dexel:
         key=float(radius/self.pitch)
         if key not in self.dilation_cache:
             # Bound memory even for a bull/ball tool with many radial layers.
-            if len(self.dilation_cache)>=8:self.dilation_cache.pop(next(iter(self.dilation_cache)))
+            if len(self.dilation_cache)>=8:
+                # Preserve the three expensive wide holder/nut disks while
+                # a bull-nose profile streams through many small radii. The
+                # eight-map memory bound and exact disk calculation are unchanged.
+                pinned=set(sorted(self.dilation_cache)[-3:])
+                victim=next(k for k in self.dilation_cache if k not in pinned)
+                self.dilation_cache.pop(victim)
             self.dilation_cache[key]=disk_max(self.height,key)
         return self.dilation_cache[key]
 
@@ -181,13 +203,16 @@ def raster_triangles(triangles,frame,pitch,margin):
     for k in active:
         v,u,w,det,ij0,ij1=tri[k],u_all[k],w_all[k],det_all[k],low[k],high[k]
         x=origin[0]+np.arange(ij0[0],ij1[0]+1)*pitch-v[0,0]
-        y=origin[1]+np.arange(ij0[1],ij1[1]+1)*pitch-v[0,1]
-        a=(x[None,:]*w[1]-y[:,None]*w[0])/det
-        b=(y[:,None]*u[0]-x[None,:]*u[1])/det
-        mask=(a>=-1e-7)&(b>=-1e-7)&(a+b<=1+1e-7)
-        z=v[0,2]+a*u[2]+b*w[2]
-        patch=h[ij0[1]:ij1[1]+1,ij0[0]:ij1[0]+1]
-        np.maximum(patch,np.where(mask,z,lo[2]-1000),out=patch)
+        stripe=max(1,65536//max(1,len(x)))
+        for row0 in range(ij0[1],ij1[1]+1,stripe):
+            row1=min(ij1[1]+1,row0+stripe)
+            y=origin[1]+np.arange(row0,row1)*pitch-v[0,1]
+            a=(x[None,:]*w[1]-y[:,None]*w[0])/det
+            b=(y[:,None]*u[0]-x[None,:]*u[1])/det
+            mask=(a>=-1e-7)&(b>=-1e-7)&(a+b<=1+1e-7)
+            z=v[0,2]+a*u[2]+b*w[2]
+            patch=h[row0:row1,ij0[0]:ij1[0]+1]
+            np.maximum(patch,np.where(mask,z,lo[2]-1000),out=patch)
     return Dexel(frame,origin,pitch,h,float(hi[2]),float(lo[2]))
 
 
@@ -199,7 +224,7 @@ def cutter_envelope(grid,tool,stock_allowance=1.):
         np.maximum(tip,grid.height_dilation(r)-z,out=tip)
     span=grid.top-grid.bottom+2*stock_allowance
     depth_limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
-    floor=grid.top+stock_allowance-depth_limit
+    floor=grid.bottom-1000 if tool.catalogue_id else grid.top+stock_allowance-depth_limit
     # A height dilation cannot exceed grid.top. Do not construct a map whose
     # entire envelope is already dominated by the explicit depth floor.
     if tool.flute_length<span and grid.top-tool.flute_length>floor:
@@ -210,7 +235,7 @@ def cutter_envelope(grid,tool,stock_allowance=1.):
         if tool.stickout+offset<span and grid.top-tool.stickout-offset+(1. if tool.catalogue_id else 0.)>floor:
             np.maximum(tip,grid.height_dilation(diameter/2)-tool.stickout-offset+(1. if tool.catalogue_id else 0.),out=tip)
     depth_limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
-    np.maximum(tip,grid.top+stock_allowance-depth_limit,out=tip)
+    if not tool.catalogue_id:np.maximum(tip,grid.top+stock_allowance-depth_limit,out=tip)
     swept=np.full_like(h,np.inf)
     for r,z in layers:
         np.minimum(swept,-disk_max(-tip,r/pitch)+z,out=swept)
@@ -247,11 +272,16 @@ def incremental_envelope(grid,tool,incumbent,stock_allowance=1.):
 def minimum_cover(covers):
     """Exact minimum-cardinality cover of the reachable witness universe."""
     if not covers: return []
-    universe=np.logical_or.reduce(covers)
+    # Python bitsets keep this exact search cheap even at 16 orientations.
+    # Array OR per subset used gigabytes of transient work for the same bits.
+    masks=[int.from_bytes(np.packbits(np.asarray(c,dtype=bool)).tobytes(),'little') for c in covers]
+    universe=0
+    for mask in masks:universe|=mask
     for n in range(1,len(covers)+1):
         for ids in combinations(range(len(covers)),n):
-            if np.all(np.logical_or.reduce([covers[i] for i in ids])[universe]):
-                return list(ids)
+            covered=0
+            for i in ids:covered|=masks[i]
+            if covered==universe:return list(ids)
     return []
 
 
@@ -296,8 +326,10 @@ def ray_crossings(triangles,xy,pitch,chunk=256,diagnostics=None):
     origin=xy[0]; shape=xy[1]
     if int(shape[0])*int(shape[1])>8_000_000:
         raise ValueError('Integration grid exceeds 8 million cells; unsupported within the memory budget')
-    layers=np.full((64,shape[1],shape[0]),np.inf,np.float32)
-    signs=np.zeros((64,shape[1],shape[0]),np.int8)
+    # Allocate only intersections actually encountered, not 64 full planes.
+    # The 64-hit complexity ceiling remains unchanged.
+    layers=np.full((4,shape[1],shape[0]),np.inf,np.float32)
+    signs=np.zeros(layers.shape,np.int8)
     counts=np.zeros((shape[1],shape[0]),np.uint8)
     u_all=triangles[:,1]-triangles[:,0];w_all=triangles[:,2]-triangles[:,0];det_all=u_all[:,0]*w_all[:,1]-u_all[:,1]*w_all[:,0]
     low=np.maximum(0,np.ceil((triangles[:,:,:2].min(axis=1)-origin)/pitch-1e-7).astype(int));high=np.minimum(shape-1,np.floor((triangles[:,:,:2].max(axis=1)-origin)/pitch+1e-7).astype(int))
@@ -305,18 +337,26 @@ def ray_crossings(triangles,xy,pitch,chunk=256,diagnostics=None):
     for k in active:
         v,u,w,det,ij0,ij1=triangles[k],u_all[k],w_all[k],det_all[k],low[k],high[k]
         x=origin[0]+np.arange(ij0[0],ij1[0]+1)*pitch-v[0,0]
-        y=origin[1]+np.arange(ij0[1],ij1[1]+1)*pitch-v[0,1]
-        a=(x[None,:]*w[1]-y[:,None]*w[0])/det;b=(y[:,None]*u[0]-x[None,:]*u[1])/det
-        yy,xx=np.where((a>=-1e-7)&(b>=-1e-7)&(a+b<=1+1e-7))
-        z=(v[0,2]+a[yy,xx]*u[2]+b[yy,xx]*w[2]).astype(np.float32)
-        yy+=ij0[1];xx+=ij0[0]
-        c=counts[yy,xx]
-        duplicate=np.zeros(len(z),bool)
-        for k in range(int(c.max(initial=0))):
-            duplicate |= (np.abs(layers[k,yy,xx]-z)<1e-5)&(signs[k,yy,xx]==(1 if det>0 else -1))
-        yy=yy[~duplicate];xx=xx[~duplicate];z=z[~duplicate];c=c[~duplicate]
-        if np.any(c>=64):raise ValueError('More than 64 dexel intersections: unsupported complexity')
-        layers[c,yy,xx]=z;signs[c,yy,xx]=1 if det>0 else -1;counts[yy,xx]+=1
+        stripe=max(1,65536//max(1,len(x)))
+        for row0 in range(ij0[1],ij1[1]+1,stripe):
+            row1=min(ij1[1]+1,row0+stripe)
+            y=origin[1]+np.arange(row0,row1)*pitch-v[0,1]
+            a=(x[None,:]*w[1]-y[:,None]*w[0])/det;b=(y[:,None]*u[0]-x[None,:]*u[1])/det
+            yy,xx=np.where((a>=-1e-7)&(b>=-1e-7)&(a+b<=1+1e-7))
+            z=(v[0,2]+a[yy,xx]*u[2]+b[yy,xx]*w[2]).astype(np.float32)
+            yy+=row0;xx+=ij0[0]
+            c=counts[yy,xx]
+            duplicate=np.zeros(len(z),bool)
+            for k in range(int(c.max(initial=0))):
+                duplicate |= (np.abs(layers[k,yy,xx]-z)<1e-5)&(signs[k,yy,xx]==(1 if det>0 else -1))
+            yy=yy[~duplicate];xx=xx[~duplicate];z=z[~duplicate];c=c[~duplicate]
+            if np.any(c>=64):raise ValueError('More than 64 dexel intersections: unsupported complexity')
+            required=int(c.max(initial=0))+1
+            if required>len(layers):
+                grow=min(64,max(required,2*len(layers)))-len(layers)
+                layers=np.concatenate((layers,np.full((grow,*layers.shape[1:]),np.inf,np.float32)))
+                signs=np.concatenate((signs,np.zeros((grow,*signs.shape[1:]),np.int8)))
+            layers[c,yy,xx]=z;signs[c,yy,xx]=1 if det>0 else -1;counts[yy,xx]+=1
     bad_y,bad_x=np.where(counts%2)
     if diagnostics is not None:
         diagnostics['tangent_ray_retries']=len(bad_x)
@@ -342,9 +382,36 @@ def ray_crossings(triangles,xy,pitch,chunk=256,diagnostics=None):
                     values.append(float(zz[index]));orient.append(ss[index])
                 if len(values)%2==0 and len(values)<=64:fixed=values;break
             if fixed is None:raise ValueError('Unmatched ray persists after tangent retry; mesh is not watertight')
+            if len(fixed)>len(layers):
+                grow=len(fixed)-len(layers)
+                layers=np.concatenate((layers,np.full((grow,*layers.shape[1:]),np.inf,np.float32)))
             layers[:,iy,ix]=np.inf;layers[:len(fixed),iy,ix]=fixed;counts[iy,ix]=len(fixed)
     used=int(counts.max(initial=0))
-    layers=np.sort(layers[:used],axis=0)
+    del signs
+    layers=layers[:used];layers.sort(axis=0)
     if np.any(counts%2):
         raise ValueError(f'Odd ray intersections in {int((counts%2).sum())} rays: mesh is not watertight at integration grid')
     return layers
+
+
+class StoredSetup(dict):
+    """Small setup metadata plus transient mappings of completed float32 maps."""
+    def __getitem__(self,key):
+        value=super().__getitem__(key)
+        if key in ('envelope','relaxed_envelope') and isinstance(value,Path):
+            # Keep the read-only mapping handle, not a copied raster. Windows
+            # reopening and faulting it for each residual batch is expensive.
+            # File-backed pages remain reclaimable; raster scratch was freed.
+            cache=self.__dict__.setdefault('_mappings',{})
+            if key not in cache:cache[key]=np.load(value,mmap_mode='r',allow_pickle=False)
+            return cache[key]
+        return value
+
+    def get(self,key,default=None):
+        return self[key] if key in self else default
+
+    def spill(self,folder):
+        folder=Path(folder);self['grid'].spill(folder)
+        for key in ('envelope','relaxed_envelope'):
+            path=folder/(key+'.npy');np.save(path,self[key],allow_pickle=False)
+            self[key]=path

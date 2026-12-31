@@ -100,12 +100,18 @@ def validate(value):
     if not isinstance(machine, dict): raise ValueError('Machine profile is required')
     allowed = {'spindle_power_kw', 'rpm_min', 'rpm_max', 'clamping_length_mm', 'collet_size',
                'nut_id', 'nut_thread', 'body_diameter_mm', 'body_start_mm', 'source',
-               'holding_status', 'specific_cutting_force_N_mm2', 'power_source', 'assumed', 'efficiency'}
+               'holding_status', 'specific_cutting_force_N_mm2', 'power_source', 'assumed', 'efficiency',
+               'rapid_fraction', 'tool_change_min', 'tap_rpm'}
     if set(machine) - allowed: raise ValueError('Unknown machine field')
     for key in ('spindle_power_kw', 'rpm_min', 'rpm_max', 'clamping_length_mm', 'body_diameter_mm', 'body_start_mm'):
         v = machine.get(key)
         if isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) or v <= 0:
             raise ValueError('Invalid machine field: ' + key)
+    for key, default in [('rapid_fraction', .15), ('tool_change_min', .4), ('tap_rpm', 300.)]:
+        v = machine.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0 or v > (1 if key == 'rapid_fraction' else 60 if key == 'tool_change_min' else machine['rpm_max']):
+            raise ValueError('Invalid machine field: ' + key)
+        if key == 'tap_rpm' and v == 0: raise ValueError('Tap speed must be positive')
     if machine['rpm_min'] > machine['rpm_max']: raise ValueError('Invalid spindle speed limits')
     if machine.get('collet_size') not in ('ER20', 'ER25', 'ER32'): raise ValueError('Invalid collet size')
     if not isinstance(machine.get('assumed'), bool): raise ValueError('Machine assumption flag is required')
@@ -169,8 +175,11 @@ def select_cutters(catalogue, material):
                        and r.get('clamp_min_mm') is not None and r.get('clamp_max_mm') is not None
                        and r['clamp_min_mm'] <= t['shank_mm'] <= r['clamp_max_mm']), None)
         if not collet: continue
-        stickout = t['overall_length_mm'] - machine['clamping_length_mm']
-        reach = t.get('reach_mm') if t.get('neck_diameter_mm') else t['flute_length_mm']
+        from .tool_selection import minimum_grip
+        stickout = t['overall_length_mm'] - minimum_grip(t['shank_mm'])
+        # A neck diameter alone does not establish a longer reach.
+        # Unknown reach falls back to the published flute, with shank above it.
+        reach = (t.get('reach_mm') or t['flute_length_mm']) if t.get('neck_diameter_mm') else t['flute_length_mm']
         if stickout < reach: continue
         c = Cutter(label(t), t['diameter_mm'], t['corner_radius_mm'], t['flute_length_mm'],
                    t['shank_mm'], stickout, max(nut['diameter_mm'], body), True,

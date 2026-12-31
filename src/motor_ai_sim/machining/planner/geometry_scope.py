@@ -220,7 +220,9 @@ def gear_missing_sample_fallback(issues, scope, residual_points, *, sample_cap_r
 def annotate_planar_recesses(issues, model):
     """Use shared planar STEP faces to count corners of one physical recess."""
     face_types = {int(f['face']): f['type'] for f in model['faces']}
+    # Accessible/inventory-only rims must not join separate blocked recesses.
     candidates = [i for i in issues if i.get('kind') == 'sharp_concave_edge'
+                  and i.get('severity') not in ('note', 'info')
                   and i.get('faces') and all(face_types.get(int(f)) == 'Plane' for f in i['faces'])]
     unseen = {id(i): i for i in candidates}
     components = []

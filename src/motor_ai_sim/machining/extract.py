@@ -221,6 +221,41 @@ def design_features(document: dict, component: str) -> list[dict]:
     # patterned tool body. Keep this compact; downstream geometry must still
     # corroborate the affected faces before qualifying a verdict.
     top = [f for f in document.get("features", []) if isinstance(f, dict) and not f.get("suppressed")]
+    # Propagate only explicit feature-pattern references. Equal bore sizes are
+    # not evidence that an uncalled-out bore is threaded.
+    for pattern_feature in top:
+        pattern = pattern_feature.get("pattern") or {}
+        references = {str(v) for v in pattern_feature.get("features", [])}
+        if pattern_feature.get("type") != "pattern" or pattern.get("type") != "circular" or not references:
+            continue
+        count = _quantity(pattern.get("count"), parameters)
+        angle = _quantity(re.sub(r"\s*deg$", "", str(pattern.get("angle", ""))), parameters)
+        origin, axis = pattern.get("origin"), pattern.get("axis")
+        if (count is None or count != int(count) or not 2 <= count <= 128 or
+                angle is None or abs(angle-360) > 1e-6 or
+                not isinstance(origin, list) or len(origin) != 3 or
+                not isinstance(axis, list) or len(axis) != 3):
+            continue
+        try:
+            length = math.sqrt(sum(float(v)**2 for v in axis))
+            if length < 1e-9: continue
+            axis = [float(v)/length for v in axis]
+            origin = [float(v) for v in origin]
+            for feature in found:
+                point = feature.get("face")
+                if str(feature.get("id")) not in references or not isinstance(point, list) or len(point) != 3:
+                    continue
+                q = [float(point[i])-origin[i] for i in range(3)]
+                cross = [axis[1]*q[2]-axis[2]*q[1], axis[2]*q[0]-axis[0]*q[2], axis[0]*q[1]-axis[1]*q[0]]
+                dot = sum(q[i]*axis[i] for i in range(3))
+                copies = []
+                for index in range(1, int(count)):
+                    theta = 2*math.pi*index/int(count); c, sn = math.cos(theta), math.sin(theta)
+                    copies.append([origin[i]+q[i]*c+cross[i]*sn+axis[i]*dot*(1-c) for i in range(3)])
+                feature["additional_faces"] = list(feature.get("additional_faces", []))+copies
+                feature["source_pattern_id"] = pattern_feature.get("id")
+        except (TypeError, ValueError):
+            continue
     for pattern_feature in top:
         pattern = pattern_feature.get("pattern") or {}
         if pattern_feature.get("type") != "pattern" or pattern.get("type") != "circular":

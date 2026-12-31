@@ -1,3 +1,4 @@
+import math
 """Manufacturing screening policy, independent of the CAD provider."""
 import hashlib
 import json
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 from .kernel import (basis,candidate_directions,default_cutters,raster_triangles,
-                     cutter_envelope,incremental_envelope,surface_samples,minimum_cover,fitting_pitch)
+                     cutter_envelope,incremental_envelope,surface_samples,minimum_cover,fitting_pitch,StoredSetup)
 from .volume import remaining_material,thin_sections
 
 
@@ -35,20 +36,20 @@ def exact_cylinder_fit(model,grid,tool,ps,fs,stock_allowance):
     """Restore continuous centre positions for an exact-diameter cylindrical bore.
 
     A grid-centred cutter cannot fit an exactly matching bore whose axis lies
-    between grid points. The B-rep full-cylinder identity supplies that position;
+    between grid points. The B-rep full/semicylinder identity supplies that position;
     the approach, shank and holder still undergo sampled clearance checks.
     """
     fitted=np.zeros(len(ps),bool);ids=[];d=grid.frame[2]
     if tool.corner_radius!=0:return fitted,ids
     for f in model['faces']:
-        if f['type']!='Cylinder' or not f.get('internal') or f.get('u_span_rad',0)<2*np.pi-1e-5:continue
+        if f['type']!='Cylinder' or not f.get('internal') or f.get('u_span_rad',0)<np.pi-1e-5:continue
         radius=f['radius_mm']
         if abs(2*radius-tool.diameter)>1e-5 or abs(np.dot(f['axis'],d))<1-1e-6:continue
         low,high=f['axial_range_mm'];length=high-low
-        if abs(f['area_mm2']-2*np.pi*radius*length)>1e-4*max(f['area_mm2'],1):continue
+        if abs(f['area_mm2']-f['u_span_rad']*radius*length)>1e-4*max(f['area_mm2'],1):continue
         axis=np.array(f['axis']);origin=np.array(f['axis_origin_mm'])
         ends=np.array([origin+low*axis,origin+high*axis]);bottom=float((ends@d).min())
-        depth=grid.top+stock_allowance-bottom
+        depth=length if tool.catalogue_id else grid.top+stock_allowance-bottom
         if depth>tool.reach+1e-6 or (depth>8*tool.diameter+1e-6 and not tool.long_reach):continue
         center=origin@grid.frame.T;xy=center[:2]
         def maximum_in_disk(r):
@@ -86,11 +87,30 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
     stock=np.array(stock_bbox,float) if stock_bbox is not None else part_bbox+np.array([[-stock_allowance]*3,[stock_allowance]*3])
     if stock.shape!=(2,3) or not np.isfinite(stock).all() or np.any(stock[0]>part_bbox[0]+1e-6) or np.any(stock[1]<part_bbox[1]-1e-6):
         raise ValueError('Stock must be a finite axis-aligned box containing the part')
-    model=dict(model,stock_bbox_mm=stock.tolist())
+    model=dict(model,stock_bbox_mm=stock.tolist(),concave_edges=[e for e in model['concave_edges'] if e['length_mm']>=.05])
+    from .access import slot_widths
+    for edge in model['concave_edges']:edge['slot_widths']=slot_widths(edge,model['concave_edges'])
     corners=np.array([[stock[ix,0],stock[iy,1],stock[iz,2]] for ix in (0,1) for iy in (0,1) for iz in (0,1)])
     directions=candidate_directions(model['faces'],allowed)
+    requested_pitch=pitch
     pitch=fitting_pitch(triangles,[basis(d) for d in directions]+[np.eye(3)],pitch,
                         max(c.diameter/2 for c in cutters)+stock_allowance)
+    # Keep fine checks unchanged. Larger parts use a whole-job working-set
+    # budget: active maps, worst-case 64 crossing layers and residual scratch.
+    # 2.8 million cells * 768 bytes plus 1 GiB CAD/witness reserve < 4 GiB.
+    # Completed setup maps are disk-backed, so this is independent of setups.
+    cell_budget=8_000_000 if pitch<=requested_pitch+1e-9 else 2_800_000
+    if cell_budget<8_000_000:
+        pitch=fitting_pitch(triangles,[basis(d) for d in directions]+[np.eye(3)],pitch,
+                            max(c.diameter/2 for c in cutters)+stock_allowance,budget=cell_budget)
+    # Many orientations around a large hollow body make axial quadrature,
+    # rather than the XY raster, the dominant whole-job resource. Bound that
+    # work before starting: 100 million stock-minus-solid sample cells, at the
+    # permitted 0.3 mm ceiling. Fine parts retain their established pitch.
+    if cell_budget<8_000_000 and len(directions)>16:
+        void=max(0.,float(np.prod(stock[1]-stock[0]))-float(model['volume_mm3']))
+        work_pitch=math.ceil((void/100_000_000)**(1/3)*1000)/1000
+        pitch=max(pitch,min(.3,work_pitch))
     # Preserve the established .05 mm behaviour; coarse checks use a
     # 1.5-pixel uncertainty floor for all height/gap comparisons.
     tolerance=lambda old: old if pitch<=.050001 else max(old,1.5*pitch)
@@ -105,32 +125,59 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
     edge_points=np.array([e['point_mm'] for e in model['concave_edges']]).reshape(-1,3)
     from .process_geometry import setup_candidates
     direction_evidence=setup_candidates(model['faces'])[1];pruned=[]
-    for index,d in enumerate(directions):
+    pending=list(enumerate(directions));tested_count=0
+    while pending:
+        # Retain the two principal approaches, then greedily test the largest
+        # still-uncovered facing area. Exact equivalent directions were merged.
+        prior=np.logical_or.reduce([s['covered'] for s in setups]) if setups else np.zeros(len(ps),bool)
+        if len(setups)>=2:
+            best=max(range(len(pending)),key=lambda i:float(areas[(~prior)&(ns@pending[i][1]>=-.03)].sum()))
+            index,d=pending.pop(best)
+        else:index,d=pending.pop(0)
         if index>=2 and allowed is None and direction_evidence:
             face_set={e['face'] for e in direction_evidence if np.dot(e['direction'],d)>1-1e-6}
             prior=np.logical_or.reduce([s['covered'] for s in setups])
             needed=np.isin(fs,list(face_set))&~prior
-            if face_set and float(areas[needed].sum())<.05:
+            prior_edges=np.logical_or.reduce([s['edge_cover'] for s in setups])
+            from .access import clear_approach
+            def open_rim(edge,done):
+                if done:return False
+                normals=np.asarray(edge['normals'])
+                if not any(np.dot(n,d)>1-1e-5 and np.dot(m,d)>-1e-5 for n,m in (normals,normals[::-1])):return False
+                bisector=normals.sum(0);bisector/=max(np.linalg.norm(bisector),1e-12)
+                return clear_approach(np.asarray(edge['samples_mm'])+bisector*.05,d,triangles)
+            needed_edge=any(open_rim(edge,done) for edge,done in zip(model['concave_edges'],prior_edges))
+            if face_set and not needed_edge and float(areas[needed].sum())<.05:
                 pruned.append({'direction':d.tolist(),'reason':'Associated feature faces already covered by tested setups within 0.05 mm2 witness threshold','faces':sorted(face_set)})
                 continue
-        if len(setups)>=16:
-            raise ValueError('More than 16 tested setup directions exceeds this prototype budget')
-        t=time.perf_counter()
+        if tested_count>=16:
+            pruned.append({'direction':d.tolist(),'reason':'Not tested: 16 setup limit; remaining surface needs an additional setup review',
+                           'uncovered_facing_area_mm2':float(areas[(~prior)&(ns@d>=-.03)].sum())})
+            continue
+        t=time.perf_counter();tested_count+=1
         grid=raster_triangles(triangles,basis(d),pitch,max(c.diameter/2 for c in cutters)+stock_allowance)
         setup_allowance=float((corners@d).max()-grid.top)
         witness_depth=grid.top+setup_allowance-ps@d
         envelope=np.full_like(grid.height,np.inf)
         assignment=np.full(len(ps),-1,np.int16);covered=np.zeros(len(ps),bool)
-        tool_rows=[];holding={}
+        tool_rows=[];holding={};tool_reach={}
         selected_tools=preselect(cutters,model,grid,ps,ns,grid.top+setup_allowance) if catalogue else list(enumerate(cutters))
         for ti,tool in selected_tools:
-            swept=incremental_envelope(grid,tool,envelope,setup_allowance)
+            swept=cutter_envelope(grid,tool,setup_allowance)
             slim_required=np.zeros(len(ps),bool)
-            if tool.slim_holder_steps and np.any((ns@d>=-.03)&(witness_depth<=tool.reach)&(grid.query(ndi.minimum_filter(swept,size=3),probes)<-tolerance(.04))):
+            standard=grid.query(ndi.minimum_filter(swept,size=3),probes)>=-tolerance(.04)
+            slim_candidates=np.flatnonzero((ns@d>=-.03)&~standard)
+            try_slim=False
+            if tool.slim_holder_steps and len(slim_candidates):
+                poses=contact_tips(grid,ps[slim_candidates],ns[slim_candidates],tool)
+                # If the nose is above the highest finished material at every
+                # candidate contact height, changing nut diameter cannot help.
+                # This global height bound is conservative for any lateral pose.
+                try_slim=bool(np.any(grid.top-poses@d+1.>tool.stickout+1e-7))
+            if try_slim:
                 # Same cutter, alternate complete slim chuck assembly. Radius
                 # dilation maps are reused, including the spindle body.
-                standard=grid.query(ndi.minimum_filter(swept,size=3),probes)>=-tolerance(.04)
-                slim=incremental_envelope(grid,replace(tool,holder_steps=tool.slim_holder_steps),envelope,setup_allowance)
+                slim=cutter_envelope(grid,replace(tool,holder_steps=tool.slim_holder_steps),setup_allowance)
                 slim_required=(grid.query(ndi.minimum_filter(slim,size=3),probes)>=-tolerance(.04))&~standard
                 np.minimum(swept,slim,out=swept)
                 del slim
@@ -146,21 +193,30 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
             # Geometric sampling relaxation must never relax the explicit 8D
             # policy or the supplied flute length at a physical surface witness.
             depth_limit=tool.reach if tool.long_reach else min(tool.reach,8*tool.diameter)
-            accessible &= witness_depth<=depth_limit+1e-7
+            if not catalogue:accessible &= witness_depth<=depth_limit+1e-7
             if catalogue:
                 candidates=np.flatnonzero(accessible)
                 tips=contact_tips(grid,ps[candidates],ns[candidates],tool)
-                normal_clear=stickout_requirements(grid,tips,tool)<=tool.stickout+1e-7
-                slim_clear=stickout_requirements(grid,tips,tool,tool.slim_holder_steps)<=tool.stickout+1e-7 if tool.slim_holder_steps else np.zeros(len(candidates),bool)
+                normal_need=stickout_requirements(grid,tips,tool)
+                normal_clear=normal_need<=tool.stickout+1e-7
+                slim_need=np.full(len(candidates),np.inf)
+                if tool.slim_holder_steps and np.any(~normal_clear):
+                    slim_need[~normal_clear]=stickout_requirements(grid,tips[~normal_clear],tool,tool.slim_holder_steps)
+                slim_clear=slim_need<=tool.stickout+1e-7
+                valid_need=np.where(normal_clear,normal_need,slim_need)[normal_clear|slim_clear]
                 accessible[candidates] &= normal_clear|slim_clear
                 holding[ti][candidates] |= ~normal_clear&slim_clear
+            tool_reach[ti]=np.packbits(accessible)
             assignment[(assignment<0)&accessible]=ti
             covered|=accessible
             tool_rows.append({'cutter':tool.name,'reachable_area_mm2':float(areas[accessible].sum()),
-                              'coverage_scope':'potential improvement over larger cutters, plus analytic bore fit',
+                              'coverage_scope':'complete accessible surface witnesses, plus analytic bore fit',
+                              'needed_stickout_mm':float(valid_need.max()) if catalogue and len(valid_need) else tool.flute_length,
+                              'needs_slim_nut':bool(np.any(holding[ti]&accessible)),
                               'exact_fit_bore_faces':analytic_ids,
                               'refused_beyond_8D':bool(not tool.long_reach and grid.top-grid.bottom+setup_allowance>8*tool.diameter)})
         ec=[];relaxed_envelope=ndi.minimum_filter(envelope,size=3)
+        from .access import edge_contact
         for edge in model['concave_edges']:
             tangent=np.array(edge['tangent']);normals=np.array(edge['normals'])
             # The sharp rim of a flat tool can form an edge only when its bottom
@@ -172,12 +228,23 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
             bisector=normals.sum(axis=0);bisector/=max(np.linalg.norm(bisector),1e-12)
             points=np.array(edge['samples_mm'])+bisector*(tolerance(.07))
             accessible=compatible and bool(np.all(grid.query(relaxed_envelope,points)>=-(tolerance(.04))))
+            if not accessible and compatible and edge.get('slot_widths'):
+                accessible=any(edge_contact(edge,grid,c) for _,c in selected_tools if c.corner_radius==0)
             ec.append(accessible)
         row={'id':f'S{len(setups)+1}','direction':d.tolist(),'grid':grid,'envelope':envelope,
              'relaxed_envelope':relaxed_envelope,
              'stock_top_mm':grid.top+setup_allowance,
              'assignment':assignment,'covered':covered,'edge_cover':np.array(ec,bool),
-             'cutter_coverage':tool_rows,'holding':holding,'selected_tool_indices':[i for i,_ in selected_tools],'seconds':time.perf_counter()-t}
+             'cutter_coverage':tool_rows,'holding':holding,'tool_reach':tool_reach,'selected_tool_indices':[i for i,_ in selected_tools],'seconds':time.perf_counter()-t}
+        previous_edges=np.logical_or.reduce([s['edge_cover'] for s in setups]) if setups else np.zeros(len(ec),bool)
+        if len(setups)>=2 and not np.any(covered&~prior) and not np.any(np.asarray(ec,dtype=bool)&~previous_edges):
+            pruned.append({'direction':d.tolist(),'reason':'Tested approach adds no surface or edge coverage',
+                           'tested':True,'seconds':row['seconds']})
+            grid.dilation_cache.clear()
+            del envelope,relaxed_envelope,swept,reach_field,row,grid
+            continue
+        row=StoredSetup(row);row.spill(output/'setup_maps'/row['id'])
+        del envelope,relaxed_envelope,swept,reach_field
         setups.append(row);cover.append(np.r_[covered,ec])
         grid.dilation_cache.clear()
         progress(f"{model['name']} {row['id']} {np.round(d,4).tolist()}: {row['seconds']:.2f} s",flush=True)
@@ -191,7 +258,8 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
             issues.append({'kind':'sharp_concave_edge','point_mm':edge['point_mm'],
                            'edge':edge['edge'],'faces':edge['faces'],'length_mm':edge['length_mm'],
                            'radius_mm':0.,'axis':edge['tangent'],'evidence':'oriented B-rep dihedral + sampled approach clearance',
-                           'explanation':'No candidate setup can form this exact concave rim with the supplied flat/bull end mills.'})
+                           'approach_evidence':edge_contact(edge,None,None,setups=setups,directions=directions,triangles=triangles),
+                           'explanation':'No tested catalogue tool forms this rim; approach evidence distinguishes geometry from inventory limits.'})
     # Keep intermediate numerical conclusions even if volume integration fails.
     intermediate={'name':model['name'],'surface_witnesses':len(ps),'surface_coverage_fraction':float(areas[allcovered].sum()/areas.sum()),
                   'minimum_sampled_setups':[setups[i]['id'] for i in selected],'sharp_issues':issues,
@@ -294,7 +362,7 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
                      'stock_bbox_mm':stock.tolist(),'allow_turning':allow_turning,
                      'allowed_setups':allowed,'drills_mm':drills if drills is not None else [1.,1.6,2.,2.5,3.,3.3,4.,4.2,5.,6.],
                      'tap_catalog':taps if taps is not None else ['M2','M2.5','M3','M4','M5','M6']},
-            'resolution':{'reach_grid_mm':pitch,'mesh_deflection_mm':model['deflection_mm'],
+            'resolution':{'reach_grid_mm':pitch,'cell_budget':cell_budget,'memory_budget_bytes':4*1024**3,'mesh_deflection_mm':model['deflection_mm'],
                           'surface_witness_spacing_mm':1.,'surface_witness_count':len(ps),
                           'surface_normal_offset_mm':tolerance(.06),'surface_axial_relaxation_mm':tolerance(.04),
                           'surface_lateral_relaxation_cells':1,'exact_sharp_edges_independent_of_grid':True},
@@ -302,6 +370,7 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
                        'grid_shape':list(s['grid'].height.shape),'grid_origin_mm':s['grid'].origin.tolist(),
                        'frame':s['grid'].frame.tolist(),'seconds':s['seconds'],'cutter_coverage':s['cutter_coverage']}
                       for i,s in enumerate(setups)],
+            'tested_setup_count':tested_count,
             'setup_selection':{'ids':[setups[i]['id'] for i in selected],
                                'method':'exhaustive minimum set cover of reachable surface and edge witnesses',
                                'unreachable_witnesses':int((~np.logical_or.reduce(cover)).sum()),
@@ -331,6 +400,11 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
         from .drilling import catalogue_drill_options
         result['drill_options'],result['tool_notes']=catalogue_drill_options(model,setups,catalogue,material,exact_cylinder_fit)
     else:result['drill_options']=through_drill_options(model,setups,result['input']['drills_mm'],exact_cylinder_fit)
+    from ..thread_tools import declared_threads,thread_tool_options
+    result['declared_threads']=declared_threads(model,setups,triangles,face_ids)
+    if catalogue:thread_tool_options(result['declared_threads'],setups,catalogue,material)
+    thread_faces={face for thread in result['declared_threads'] for face in thread['faces']}
+    result['tool_notes']=[note for note in result.get('tool_notes',[]) if note['face'] not in thread_faces]
     result['thread_status']='Tap sizes are accepted as an inventory. Thread intent/tolerance must be supplied; no automatic tapping or thread-milling certification.'
     from .process_policy import apply_process_policy
     result['pruned_directions']=pruned

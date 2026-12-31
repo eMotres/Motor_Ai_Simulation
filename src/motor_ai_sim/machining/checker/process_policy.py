@@ -88,29 +88,74 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
     turning=assess_internal_turning(model,triangles,face_ids,catalogue=result.get('catalogue_snapshot'),material=result['input']['material']);result['internal_turning']=turning
     # Exact evidence remains a refusal. Small numerical components only warn;
     # their volumes are retained, never silently zeroed or called makeable.
-    hard=[];small=[];noise=[]
+    hard=[];small=[];noise=[];requirements=[]
+    from .drilling import bore_owning_residual,drill_failure_text
+    drill_notes={n['face']:n for n in result.get('tool_notes',[]) if n.get('code')!='flat_bottom'}
+    drilled={d['face']:d for d in selected}
+    residual_points=setups[0].get('residual_points',np.empty((0,3))) if setups else np.empty((0,3))
+    complete=result.get('remaining_material',{}).get('samples',0)==len(residual_points)
     for issue in result['issues']:
         x=dict(issue)
         point=np.array(x['point_mm'])
+        if x.get('length_mm',1)<.05:
+            noise.append(dict(x,reason='Edge fragment shorter than 0.05 mm'));continue
         if any(np.linalg.norm(point[:2]-h['origin_mm'][:2])<=h['radius_mm']+.15 and h['z_range_mm'][0]-.15<=point[2]<=h['z_range_mm'][1]+.15 for h in threads):continue
         pitch=result['resolution']['reach_grid_mm']
+        from ..thread_tools import thread_owning_issue
+        thread=thread_owning_issue(x,result.get('declared_threads',[]),pitch)
+        if thread:
+            diameter=thread.get('drill_diameter_mm')
+            x.update(severity='note',kind='thread_process',faces=thread['faces'],
+                     thread=thread['thread'],diameter_mm=diameter,
+                     reason=f"Stored {thread['thread']} thread; core drill D{diameter:g} and tap are listed in the route" if diameter else f"Stored {thread['thread']} thread; thread tool must be chosen")
+            small.append(x);continue
+        bore=bore_owning_residual(x,model,residual_points,pitch,complete)
+        if bore and bore['face'] in drill_notes:
+            note=drill_notes[bore['face']]
+            x.update(faces=[bore['face']],diameter_mm=note['diameter_mm'])
+            if note['code']=='no_drill':
+                x.update(severity='note',reason=note['text'],kind='catalogue_drill_missing')
+                small.append(x);continue
+            x['reason']=drill_failure_text(note);x['tool_failures']=note.get('failures',[])
+        elif bore and bore['face'] in drilled:
+            x.update(severity='note',kind='drilled_residual',faces=[bore['face']],
+                     reason='Residual from the milling sweep is owned by checked drill '+drilled[bore['face']]['tool'])
+            small.append(x);continue
         if below_resolution(x,pitch):
             x.update(severity='note',reason='not judged at this resolution',kind='resolution_limit')
             small.append(x);continue
-        if x['kind']=='sharp_concave_edge':x['severity']='refuse';hard.append(x)
-        elif x['kind']=='swept_residual' and x.get('volume_mm3',1)<.001 and max(x.get('size_mm',[1]))<=.10001:
-            noise.append(dict(x,reason='At most 0.1 mm extent and below 0.001 mm3: isolated sampling speck; retained numerically, not a feature verdict'))
-        elif x['kind']=='unreached_surface':x['severity']='check';small.append(x)
-        elif x.get('diagnosis')=='occluded ledge / undercut':x['severity']='refuse';hard.append(x)
-        elif x.get('volume_mm3',0)<=1.:
-            x['severity']='check';x['reason']='Below the declared 1 mm3 component reporting floor; sampled residual is not proof of impossibility.';small.append(x)
-        else:x['severity']='refuse';hard.append(x)
+        if x['kind']=='swept_residual' and x.get('volume_mm3',1)<.001 and max(x.get('size_mm',[1]))<=.10001:
+            noise.append(dict(x,reason='At most 0.1 mm extent and below 0.001 mm3: isolated sampling speck; retained numerically, not a feature verdict'));continue
+        if x['kind']=='swept_residual' and x.get('volume_mm3',0)<=1.:
+            x.update(severity='note',reason='Below the declared 1 mm3 component reporting floor; sampled residual is not proof of impossibility.')
+            small.append(x);continue
+        approach=x.get('approach_evidence',{})
+        if x['kind']=='sharp_concave_edge':
+            # A finite catalogue sweep is not a proof against ordinary tools.
+            # Keep genuinely closed/R0 approaches hard, and untested axes neutral.
+            if not approach or not (approach.get('visible_setups') or approach.get('untested_directions')):
+                x['severity']='refuse';hard.append(x);continue
+            if not approach.get('visible_setups'):
+                x.update(severity='note',kind='setup_review',reason='Additional approach has not been tested')
+                small.append(x);continue
+        elif x.get('diagnosis')=='occluded ledge / undercut':
+            x['severity']='refuse';hard.append(x);continue
+        # Open, non-sharp features need a suitable tool, not a geometry refusal.
+        from .access import tool_requirement
+        requirement=tool_requirement(x,model,result)
+        requirements.append(requirement)
+        x.update(severity='note',tool_requirement=requirement,reason=requirement['text'],
+                 diameter_mm=requirement['diameter_mm'],required_reach_mm=requirement['reach_mm'])
+        small.append(x)
     if turning['required'] and turning['credited']:
         origin=np.array(turning['origin_mm']);axis=np.array(turning['axis']);zz=np.array(turning['profile_z_mm']);rr=np.array(turning['profile_radius_mm'])
         def in_bore(point):
             q=np.array(point)-origin;z=float(q@axis);r=float(np.linalg.norm(q-z*axis));return zz[0]-.2<=z<=zz[-1]+.2 and r<=np.interp(z,zz,rr)+.15
         hard=[i for i in hard if not in_bore(i['point_mm'])];small=[i for i in small if not in_bore(i['point_mm'])]
         for reg in turning['regions']:small.append(dict(reg,severity='owner_restriction',kind='internal_turning_required'))
+    result['setup_notes']=[dict(code='setup_limit',severity='note',**row) for row in result.get('pruned_directions',[])
+                           if row.get('reason','').startswith('Not tested:')]
+    result['tool_requirements']=list({(r['diameter_mm'],r['reach_mm'],tuple(r.get('faces',[]))):r for r in requirements}.values())
     result['issues']=hard+small
     result['issues'] += [dict(h,severity='drawing_required') for h in threads]
     result['sampling_specks']=noise
@@ -137,19 +182,23 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
                 slim=bool(cutter.slim_holder_steps and (standard>cutter.stickout or
                           np.any(setups[si].get('holding',{}).get(ti,np.zeros(len(ps),bool))[mask])))
                 needed=needed_stickout(setups[si]['grid'],tips,cutter,cutter.slim_holder_steps) if slim else standard
-                row.update(needed_stickout_mm=round(needed,3),maximum_stickout_mm=cutter.stickout,
+                from ..tool_selection import obstacle_height
+                local_depth=max(0.,float((obstacle_height(setups[si]['grid'],tips,max(cutter.diameter,cutter.shank_diameter)/2)-tips@setups[si]['grid'].frame[2]).max(initial=0)))
+                row.update(depth_mm=local_depth,depth_to_diameter=local_depth/cutter.diameter,
+                           warning='depth/D > 4' if local_depth/cutter.diameter>4 else None,
+                           needed_stickout_mm=round(needed,3),maximum_stickout_mm=cutter.stickout,
                            collet_size=cutter.collet_size,needs_slim_nut=slim)
             elif tool.get('kind')=='drill':
                 evidence=[d for d in selected if d['tool']==row['cutter'] and d['setup']==row['setup']]
-                if evidence:row.update(needed_stickout_mm=max(d.get('needed_stickout_mm',0) for d in evidence),
+                if evidence:row.update(depth_mm=max(d['total_tip_depth_mm'] for d in evidence),needed_stickout_mm=max(d.get('needed_stickout_mm',0) for d in evidence),
                     collet_size=evidence[0].get('collet_size'),needs_slim_nut=any(d.get('needs_slim_nut') for d in evidence))
     if setups is not None:
         for setup in setups:setup['grid'].dilation_cache.clear()
     if hard:result['verdict']=f'not makeable: {len(hard)} places'
     elif turning['required'] and turning['credited']:result['verdict']='only by internal turning'
     elif threads:result['verdict']=f'check: {len(small)+len(threads)} places (thread callouts required)'
-    elif small:result['verdict']=f'check: {len(small)} small places'
-    elif result['small_cutter_regions']:result['verdict']='needs small cutter: '+', '.join(sorted(set(x['cutter'] for x in result['small_cutter_regions'])))
+    elif any(x.get('severity')!='note' for x in small):result['verdict']=f"check: {sum(x.get('severity')!='note' for x in small)} small places"
+    elif result['small_cutter_regions'] or result['tool_requirements']:result['verdict']='needs small cutter: '+', '.join(sorted(set(x['cutter'] for x in result['small_cutter_regions'])|{f"D{x['diameter_mm']:g}" for x in result['tool_requirements']}))
     else:result['verdict']='ready'
     result['setup_candidate_evidence']=setup_candidates(model['faces'])[1]
     result['indexing']={'kind':'indexed 3-axis / optional 4th-axis positioning','continuous_4axis_simulated':False,'fixture_verified':False}

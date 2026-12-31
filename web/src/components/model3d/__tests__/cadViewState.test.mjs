@@ -353,4 +353,7 @@ test('a project with a main assembly opens with it, whatever was looked at last'
   assert.equal(openingCadModel('another', [holder, arm], null), holder);
   assert.equal(openingCadModel('constructor', [holder, arm], null), holder);
   assert.equal(openingCadModel('cobot', [], null), null);
+  const old = { id: 'prj-508ee620dc6c2c83' }, now = { id: 'prj-6921e000a194448b' };
+  assert.equal(openingCadModel('robomotor-gearbox', [old, now], null), now);
+  assert.match(readFileSync(new URL('../../../modules/development/components/ProjectMachining.tsx', import.meta.url), 'utf8'), /openingCadModel\(projectId, models\.map/);
 });

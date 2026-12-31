@@ -5,6 +5,7 @@ import { makeGltfLoader, type ObjectSceneAdapter, type PartGroup } from '../../v
 import { ModelCanvas, type ModelCanvasHandle } from '../../viewer3d';
 import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
+import { openingCadModel } from '../../../components/model3d/cadViewState';
 import { machiningText } from '../machiningText';
 import { combineAdjacentOperations, completedVersion, estimateForDisplay, groupMachiningIssues, indexedDrillingTitle, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, operationMinutes, regionNames, sceneLegendItems, setupName, toggleOperationSelection, toolName, verdictInfo, visibleOperations, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
@@ -108,6 +109,13 @@ function adaptScene(root: Object3D): ObjectSceneAdapter {
   return { root: model, groups, box: { min: box.min.toArray() as [number, number, number], max: box.max.toArray() as [number, number, number] } };
 }
 
+/** The model the editor would open: this person's last pick there, else the project's main model. */
+const openingMachiningModel = <T extends { model_id: string }>(projectId: string, models: ReadonlyArray<T>): T | undefined => {
+  const remembered = readView(`project.cad.pick.${projectId}`, (raw) => typeof raw === 'string' ? raw : null);
+  const id = openingCadModel(projectId, models.map((m) => ({ id: m.model_id })), remembered)?.id;
+  return models.find((m) => m.model_id === id);
+};
+
 export default function ProjectMachining({ projectId, t: translate = (x) => x, language, canEdit = false }: { projectId: string; t?: (key: string, vars?: Record<string, unknown>) => string; language?: string; canEdit?: boolean }) {
   const t = (key: string, vars?: Record<string, unknown>) => machiningText(language, key.replace(/^machining\./, ''), vars, translate);
   const [list, setList] = useState<List | null>(null);
@@ -125,7 +133,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const viewer = useRef<ModelCanvasHandle>(null);
-  const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? list?.models[0];
+  const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? openingMachiningModel(projectId, list?.models ?? []);
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
   const selectedParts = model?.parts.filter((p) => p.machined) ?? [];
   const candidateParts = model?.parts.filter((p) => !p.machined) ?? [];
@@ -156,7 +164,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
       setList(next);
       setError('');
       setChosen((old) => {
-        const m = newestFinishedModel(next.models, old.model) ?? next.models[0];
+        const m = newestFinishedModel(next.models, old.model) ?? openingMachiningModel(projectId, next.models);
         const p = m?.parts.find((x) => x.id === old.part) ?? m?.parts.find((x) => x.machined) ?? m?.parts[0];
         return { model: m?.model_id ?? '', part: p?.id ?? '' };
       });

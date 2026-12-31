@@ -90,7 +90,7 @@ export function copyOfferState(o: { ready: boolean; code: string; shown: number 
 }
 
 /** Projects that open with their main assembly each time, not with the model looked at last. */
-const MAIN_CAD_MODELS: Readonly<Record<string, string>> = { cobot: 'prj-36c77f1558ade8c5' };
+const MAIN_CAD_MODELS: Readonly<Record<string, string>> = { cobot: 'prj-36c77f1558ade8c5', 'robomotor-gearbox': 'prj-6921e000a194448b' };
 
 /** The model a project opens with when the address names none: its main assembly, then the one looked at last, then the first. */
 export function openingCadModel<T extends { id: string }>(projectId: string, models: ReadonlyArray<T>, remembered: string | null): T | null {

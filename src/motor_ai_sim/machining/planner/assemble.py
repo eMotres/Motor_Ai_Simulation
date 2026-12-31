@@ -1,0 +1,201 @@
+"""Portable page builder. Input: accepted result folder with saved witnesses.npz."""
+import argparse,base64,hashlib,json,math,re,time
+from pathlib import Path
+import numpy as np
+try:
+    from .mesh_export import export_mesh,read_glb
+    from .planning import route,public_part
+    from .split import propose,picture
+except ImportError:
+    from mesh_export import export_mesh,read_glb
+    from planning import route,public_part
+    from split import propose,picture
+
+def atomic(path,raw):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);temp=path.with_suffix(path.suffix+'.tmp');temp.write_bytes(raw);temp.replace(path)
+
+def source_hash():
+    h=hashlib.sha256()
+    for path in sorted(list(Path(__file__).parent.glob('*.py'))+list(Path(__file__).parent.glob('*.html'))):h.update(path.name.encode());h.update(path.read_bytes())
+    return h.hexdigest()
+
+def qualify_gear_tooth_issues(issues, model):
+    """Qualify only a source-linked, periodic axial tooth-edge pattern.
+
+    This does not certify gear manufacture. It changes the scope of a cutter-set
+    refusal to an unestimated alternative-process review; the check file keeps
+    the original hard finding unchanged.
+    """
+    patterns=[f for f in model.get('design_features',[])
+              if f.get('type')=='gear_tooth_pattern' and f.get('count')==f.get('tool_count')
+              and re.search(r'\b(?:tooth|teeth)\b',str(f.get('pattern_name',''))+' '+str(f.get('combine_name','')),re.I)]
+    for pattern in patterns:
+        try:
+            count=int(pattern['count']);origin=np.asarray(pattern['origin'],float)
+            axis=np.asarray(pattern['axis'],float)
+            if count<12 or origin.shape!=(3,) or axis.shape!=(3,) or not np.isfinite(origin).all() or not np.isfinite(axis).all():continue
+            axis_norm=float(np.linalg.norm(axis))
+            if axis_norm<1e-9:continue
+            axis/=axis_norm
+            ref=np.array([1.,0.,0.]) if abs(axis[0])<.9 else np.array([0.,1.,0.])
+            u=np.cross(axis,ref);u/=np.linalg.norm(u);v=np.cross(axis,u)
+            box=np.asarray(model['bbox_mm'],float)
+            corners=np.array([[box[i,0],box[j,1],box[k,2]] for i in (0,1) for j in (0,1) for k in (0,1)])
+            thickness=float(np.ptp(corners@axis))
+            if not math.isfinite(thickness) or thickness<=0:continue
+            rows=[]
+            for issue in issues:
+                if issue.get('severity')!='refuse' or issue.get('kind')!='sharp_concave_edge':continue
+                edge_axis=np.asarray(issue.get('axis'),float);point=np.asarray(issue.get('point_mm'),float)
+                if edge_axis.shape!=(3,) or point.shape!=(3,) or not np.isfinite(edge_axis).all() or not np.isfinite(point).all():continue
+                length=float(issue.get('length_mm',0))
+                if abs(float(edge_axis@axis))/max(float(np.linalg.norm(edge_axis)),1e-12)<.999 or not .9*thickness<=length<=1.1*thickness:continue
+                q=point-origin;xy=np.array([q@u,q@v]);radius=float(np.linalg.norm(xy))
+                if radius<=0:continue
+                angle=float(math.atan2(xy[1],xy[0])%(2*math.pi))
+                rows.append((issue,radius,int(angle*count/(2*math.pi))%count))
+            if len(rows)<count:continue
+            radii=[r for _,r,_ in rows];median=float(np.median(radii))
+            if max(radii)-min(radii)>max(.01*median,.05):continue
+            if len({cell for _,_,cell in rows})<math.ceil(.95*count):continue
+            provenance={'pattern_feature_id':pattern['pattern_feature_id'],
+                        'combine_feature_id':pattern['combine_feature_id'],
+                        'tooth_count':count,'evidence':'source-linked subtractive tooth pattern and periodic axial STEP edges',
+                        'scope':'supplied end mills only; gear-cutting method and time unverified'}
+            for issue,_,_ in rows:
+                issue['original_severity']=issue['severity']
+                issue['severity']='process_review'
+                issue['process_review']=True
+                issue['process_provenance']=provenance
+        except (KeyError,TypeError,ValueError,ZeroDivisionError):
+            continue
+
+def build_part(source,out,rates_path):
+    start=time.perf_counter();source,out=Path(source),Path(out);rates_path=Path(rates_path)
+    c=json.loads((source/'check.json').read_text());m=json.loads((source/'geometry.json').read_text());rates=json.loads(rates_path.read_text())
+    assert c['input_sha256']==m['input_sha256'] and c['analysis_complete'],'Stale or incomplete geometry'
+    meta=json.loads((source/'witnesses_meta.json').read_text())
+    assert meta['input_sha256']==c['input_sha256'] and meta['engine_source_sha256']==c['engine_source_sha256'] and meta['config_sha256']==c['config_sha256'],'Stale witness ownership'
+    assert meta['witnesses_sha256']==hashlib.sha256((source/'witnesses.npz').read_bytes()).hexdigest(),'Witness payload changed'
+    with np.load(source/'geometry.npz') as z:t=z['triangles'];face_ids=z['face_ids']
+    for face in m['faces']:
+        if face['type'] not in ('Cone','Toroid'):continue
+        ft=t[face_ids==face['face']];axis=np.array(face['axis']);q=ft-np.array(face['axis_origin_mm']);axial=q@axis;radial=q-axial[:,:,None]*axis
+        rr=np.linalg.norm(radial,axis=2);nn=np.cross(ft[:,1]-ft[:,0],ft[:,2]-ft[:,0])
+        lo,hi=float(axial.min()),float(axial.max())
+        face['mesh_radius_range_mm']=[float(rr.min()),float(rr.max())];face['mesh_axial_length_mm']=hi-lo;face['mesh_axial_range_mm']=[lo,hi]
+        face['mesh_end_radius_mm']=[float(np.median(rr[np.abs(axial-lo)<1e-4])),float(np.median(rr[np.abs(axial-hi)<1e-4]))]
+        face['mesh_internal']=bool(np.einsum('ij,ij->i',radial.mean(1),nn).sum()<0)
+    with np.load(source/'witnesses.npz') as z:w={k:z[k] for k in z.files}
+    with np.load(source/'residual_points.npz') as z:res=z['points_mm']
+    # Apply turning ownership before scene export so GLB colors and issue
+    # markers agree with the page record and the selected round-bar route.
+    from .stock_routes import stock_options,feature_cylinder,thread_bore,design_number
+    options=stock_options({},c,m,t,rates)
+    turned=set()
+    if c.get('turning',{}).get('coaxial_surface_fraction',0)>=.6:
+        turned=set(next((o['turned_faces'] for o in options if o['id']=='round_turn_mill'),[]))
+    c['issues']=[i for i in c['issues'] if not (i.get('kind')=='sharp_concave_edge' and i.get('faces') and set(i['faces']).issubset(turned))]
+    for feature in m.get('design_features',[]):
+        kind=str(feature.get('type',feature.get('kind',''))).lower()
+        if 'thread' not in kind and 'hole' not in kind:
+            continue
+        bore=(thread_bore(feature,m.get('design_features',[]),m['faces'])
+              if 'thread' in kind else feature_cylinder(feature,m['faces']))
+        explicit_depth=feature.get('depth_mm',feature.get('depth'))
+        if explicit_depth is not None:
+            try:explicit_depth=design_number(explicit_depth)
+            except (ValueError,SyntaxError,TypeError,ZeroDivisionError):explicit_depth=None
+        if 'thread' in kind:
+            unresolved=explicit_depth is None or bore is None or not (feature.get('designation') or feature.get('size') or feature.get('m'))
+            issue_kind='thread_process_unresolved'
+            reason='Stored thread requires a unique internal STEP bore, designation and explicit depth; no time credited.'
+        else:
+            drilled_faces={d['face'] for d in c.get('selected_drilling',[])}
+            owned_faces=drilled_faces | turned | {f for region in c.get('strategy',[]) for f in region.get('faces',[])}
+            unresolved=bore is None or bore['face'] not in owned_faces
+            issue_kind='design_hole_unmatched'
+            reason='Stored hole lacks a unique STEP bore owned by a checked operation; route requires review.'
+        if not unresolved:
+            continue
+        point=feature.get('position') or feature.get('face') or feature.get('point_mm') or feature.get('center_mm')
+        if not isinstance(point,(list,tuple)) or len(point)!=3:
+            point=[(a+b)/2 for a,b in zip(*m['bbox_mm'])]
+        c['issues'].append({'id':len(c['issues'])+1,'kind':issue_kind,
+                            'severity':'check','process_unresolved':True,'point_mm':point,
+                            'feature':feature.get('designation') or feature.get('size') or feature.get('m'),
+                            'reason':reason})
+    qualify_gear_tooth_issues(c['issues'],m)
+    if any(i.get('process_review') for i in c['issues']) and not any(
+            i.get('severity') in ('refuse','blocked','owner_restriction') for i in c['issues']):
+        n=sum(bool(i.get('process_review')) for i in c['issues'])
+        c['verdict']=f'Gear-cutting process review: {n} places'
+    for row in c['strategy']:
+        tool=next(x for x in c.get('process_tools',c['input']['cutters']) if x['name']==row['cutter'])
+        candidate_diameters=[x['diameter'] for x in c.get('process_tools',c['input']['cutters']) if x.get('kind','endmill')=='endmill']
+        corners=[r for r in c.get('inner_radii',[]) if r.get('face') in row['faces'] and r.get('radius_mm',99)<2
+                 and tool['diameter']<=2*r['radius_mm']+1e-6
+                 and not any(tool['diameter']<d<=2*r['radius_mm']+1e-6 for d in candidate_diameters)]
+        row['small_cutter']=bool(tool['diameter']<4 and tool.get('kind','endmill')=='endmill' and corners and not set(row['faces']).issubset(turned))
+        if row['small_cutter']:
+            corner=corners[0]
+            row['small_cutter_feature']=f"Milled inner corner R{corner['radius_mm']:g} on face {corner['face']}"
+            row['small_cutter_point_mm']=corner['point_mm']
+            row['small_cutter_locations']=[{'face':r['face'],'radius_mm':r['radius_mm'],'point_mm':r['point_mm']} for r in corners]
+    raw,nodes,pitch=export_mesh(m,t,c,w,res);read_glb(raw)
+    regions=[]
+    for i,r in enumerate(c['strategy']):
+        tool=next(x for x in c.get('process_tools',c['input']['cutters']) if x['name']==r['cutter'])
+        regions.append(dict(r,id=f'R{i+1}',mesh_node=nodes.get(f'region_{i+1}'),source='calculated',small_cutter=r['small_cutter']))
+    p={'schema_version':'machining.part/2','id':c['name'],'name':c['name'],'category':'own_machined','verdict':c['verdict'],'input_sha256':c['input_sha256'],'engine_source_sha256':c['engine_source_sha256'],
+       'page_source_sha256':source_hash(),'rates_sha256':hashlib.sha256(rates_path.read_bytes()).hexdigest(),
+       'witnesses_sha256':meta['witnesses_sha256'],
+       'units':{'dimensions':'mm','volume':'mm3','time':'min','mass':'kg','mesh':'m'},
+       'geometry':{'bbox_mm':m['bbox_mm'],'volume_mm3':m['volume_mm3'],'area_mm2':m['area_mm2'],'source':'calculated'},
+       'stock':{'bbox_mm':c['input']['stock_bbox_mm'],'source':'assumed','form':'plate / rectangular billet'},'material':{'name':c['input']['material'],'source':'assumed'},
+       'mesh':{'format':'glb','uri':'data:model/gltf-binary;base64,'+base64.b64encode(raw).decode(),'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest(),'nodes':nodes,
+               'display_coordinate_rounding_mm':.001,'residual_display_cell_mm':pitch,
+               'region_method':'Witness-cell tessellation on STEP triangles; homogeneous triangles merged. Boundaries sampled at 1 mm, not toolpaths.',
+               'residual_method':'Boundary of occupied display cells from retained robust samples; sample cap can omit detail. Use numerical check volumes, never mesh volume.',
+               'remaining_scope':'Final union residual after all candidate setups; shared by every setup, not incremental in-process stock.'},
+       'setups':[dict(s,part_node=nodes['part'],remaining_node=nodes.get('remaining'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
+       'regions':regions,'issues':c['issues'],'remaining_material':c['remaining_material'],'thin_sections':c['thin_sections'],'questions':c['optimisation_questions'],'limits':c['limitations'],
+       'drawing':{'provided':False,'status':'Required to confirm threads, coating, fits and inspection limits.'}}
+    p['name']=c['name'].replace('manufacturing','').replace('_',' ').strip()
+    pending_faces={f for h in c.get('periodic_bores',[]) for f in h['faces']}
+    p['questions']=[q for q in p['questions'] if not q.startswith('Can the ') and not (q.startswith('Can face ') and int(q.split()[2]) in pending_faces)]
+    if any(i.get('severity')=='refuse' for i in c['issues']):p['questions'].insert(0,'Can the numbered blocked regions receive relief, an accessible setup or suitable tooling? Recheck any proposed geometry change.')
+    if any(i.get('process_review') for i in c['issues']):p['questions'].insert(0,'Which gear-cutting process can form the numbered tooth edges, with verified setup, tool and cycle time?')
+    if pending_faces:p['questions'].insert(0,'Which thread designation, core drill, tap reach and gauge apply to the numbered periodic bore details? Confirm from the drawing; do not enlarge them as milling corners.')
+    p['internal_turning']=c.get('internal_turning',{});p['indexing']=c.get('indexing',{});p['process_tools']=c.get('process_tools',c['input']['cutters']);p['resolution']=c['resolution'];p['sampling_specks']=c.get('sampling_specks',[])
+    p=route(p,c,m,t,rates);p['split_comparison']=propose(p,c,m,t,rates)
+    if p['split_comparison']['evaluated']:
+        out.mkdir(parents=True,exist_ok=True);picture(p,t,out/'split.png');p['split_comparison']['picture_uri']='data:image/png;base64,'+base64.b64encode((out/'split.png').read_bytes()).decode()
+    p['page_build_seconds']=time.perf_counter()-start
+    assert p['page_build_seconds']<180,'Page build exceeded worker deadline'
+    atomic(out/'scene.glb',raw)
+    atomic(out/'public.part.json',json.dumps(public_part(p),separators=(',',':'),allow_nan=False).encode())
+    lines=[f"# {p['name']} â€” one-part route",'',f"Geometry: **{p['verdict']}**. Planning assumptions; drawing and fixture review pending.",'',
+           '| # | Operation | Provenance | Setup / tool | Minutes lowâ€“high |','|---:|---|---|---|---:|']
+    for o in p['route']:
+        estimate=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] else 'Unresolved / alternative'
+        lines.append(f"| {o['sequence']} | {o['title']} | {o['source']}; time assumed | {o['setup'] or 'â€”'} / {o['tool'] or 'â€”'} | {estimate} |")
+    total=(f"Total: {p['estimate']['minutes']['low']:.0f}â€“{p['estimate']['minutes']['high']:.0f} min; nominal {p['estimate']['minutes']['nominal']:.1f} min."
+           if p['estimate']['route_complete'] else
+           f"Total unavailable. Included operations only: {p['estimate']['estimated_operations_minutes']['low']:.0f}â€“{p['estimate']['estimated_operations_minutes']['high']:.0f} min; missing process unestimated.")
+    lines+=['',p['estimate']['uncertainty'],'',f"Included: {p['estimate']['operation_count']} operations, {p['estimate']['setup_count']} setups, {p['estimate']['tool_count']} unique cutting tools.",
+            '',total,
+            '', 'Owner cost is in owner part.json only. No monetary values in this route sheet.', '', '## Operation notes','']
+    lines += [f"- {o['id']}: {o['note']}" for o in p['route']]
+    atomic(out/'ROUTE.md',('\n'.join(lines)+'\n').encode())
+    strategy=[f"# {p['name']} â€” machining strategy",'',f"**{p['verdict']}**. Selected planning stock: {p['stock']['form']}; one part; cutting data assumed in rates.json.",'','| Setup / side up | Tool | Operation / regions | Depth mm | Minutes lowâ€“high |','|---|---|---|---:|---:|']
+    for o in p['route']:
+        if not o['tool']:continue
+        depth='â€”' if o['depth_mm'] is None else f"{o['depth_mm']:.2f}"
+        minutes=f"{o['minutes']['low']:.1f}â€“{o['minutes']['high']:.1f}" if o['included'] else 'From drawing / excluded'
+        strategy.append(f"| {o['setup']} / {o['side_up']} | {o['tool']} | {o['title']} / {', '.join(o['regions'])} | {depth} | {minutes} |")
+    strategy+=['','Numbers include allocated handling for included operations; see ROUTE.md for stock routes and completeness. Geometry reach is screening, not an NC path.','','Numbered places:']+[f"- {i['id']}: {i['kind']} â€” {i.get('severity','check')} at {i['point_mm']} mm." for i in p['issues']]
+    strategy+=['','Questions only:']+['- '+q for q in p['questions']]
+    atomic(out/'STRATEGY.md',('\n'.join(strategy)+'\n').encode())
+    atomic(out/'part.json',json.dumps(p,separators=(',',':'),allow_nan=False).encode())
+    return p

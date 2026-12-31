@@ -19,6 +19,7 @@ function cacheGlb(key: string, buffer: ArrayBuffer): void {
 export interface ObjectSceneAdapter { root: Object3D; groups: PartGroup[]; box?: BoundsBox }
 export interface ModelCanvasHandle {
   fit(): void; home(): void; view(view: StandardView): void; setProjection(mode: 'perspective'|'orthographic'): void;
+  focus(at: readonly [number, number, number], half: number): void;
   sectionRange(axis: Axis): { min: number; max: number };
 }
 interface Props {
@@ -54,6 +55,7 @@ const ModelCanvas = forwardRef<ModelCanvasHandle, Props>((p, ref) => {
   const shownKey = useRef<string | null>(null);              // the source whose model is on screen (its pose is saved on leave)
   const report = (message: string | null) => { setError(message); callbacks.current.onError?.(message); };
   useImperativeHandle(ref, () => ({ fit: () => viewer.current?.fit(), home: () => viewer.current?.home(), view: (v) => viewer.current?.view(v),
+    focus: (at, half) => viewer.current?.closeUp(at, half),
     setProjection: (m) => viewer.current?.setProjection(m), sectionRange: (a) => viewer.current?.sectionRange(a) ?? { min:-1,max:1 } }), []);
   useEffect(() => {
     if (!host.current) return;

@@ -1,0 +1,11 @@
+# Only the worker source enters this build context.
+**
+!src/
+!src/motor_ai_sim/
+!src/motor_ai_sim/machining/
+!src/motor_ai_sim/machining/**
+!deploy/
+!deploy/Dockerfile.machining
+!deploy/Dockerfile.machining.dockerignore
+**/__pycache__/
+**/*.pyc

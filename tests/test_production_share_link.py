@@ -110,6 +110,8 @@ def test_builder_round_trips_and_refuses_bad_parts():
     assert RP.production_path(DIE, CONFIG) == "/production/CIANO14%2040%20new/L12"
     assert RP.production_path(DIE, CONFIG, "nope") is None
     assert RP.project_path("erium-x1", "motors", die="CIANO28 85", config="L12") == "/projects/erium-x1/motors?die=CIANO28%2085&config=L12"
+    assert RP.project_path("p1", "machining") == "/projects/p1/machining"
+    assert RP.safe_app_path("/projects/p1/machining") == "/projects/p1/machining"
     assert RP.project_path("erium-x1", "motors", die="only") is None
     assert RP.project_path("Bad Id") is None
 

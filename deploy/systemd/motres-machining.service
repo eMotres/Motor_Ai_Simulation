@@ -1,0 +1,14 @@
+[Unit]
+Description=Project machining checks
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=30
+ExecStartPre=-/usr/bin/docker rm -f motres-machining
+ExecStart=/usr/bin/docker run --rm --name motres-machining --network none --read-only --tmpfs /tmp:size=64m,mode=1777 --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --cpu-shares 64 --memory 5g --memory-swap 5g --pids-limit 256 -v /srv/motres/shared/cad_editor/project_models:/models:ro -v /srv/motres/shared/cad_editor/project_files:/files:ro -v /srv/motres/shared/cad_editor/machining:/out:rw motres-machining:4
+ExecStop=/usr/bin/docker stop -t 20 motres-machining
+
+[Install]
+WantedBy=multi-user.target

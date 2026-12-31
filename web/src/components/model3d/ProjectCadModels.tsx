@@ -21,6 +21,9 @@ import EditorLoadingNote from '../../modules/cadEditor/EditorLoadingNote';
 import { packedCache, preparePacked } from '../../modules/cadEditor/packedCache';
 import { PACKED_PREPARING, needsPackedCopy, newestOlderPacked, prefetchPackedTargets, prefetchAllowed, relatedProjectIds } from '../../modules/cadEditor/packedOpening';
 import { developmentApi } from '../../modules/development/api';
+import { machiningText } from '../../modules/development/machiningText';
+import { verdictInfo } from '../../modules/development/machiningLogic';
+import { startMachiningVerdictPoll, type MachiningVerdict } from '../../modules/development/machiningVerdictPoll';
 import type { ModelParameter } from '../../modules/cadEditor/parameterLogic';
 import ProjectCadAssembly from './ProjectCadAssembly';
 import AddIcon from '@mui/icons-material/Add';
@@ -91,6 +94,7 @@ const AskDialog: React.FC<{ question: Question | null; onDone: () => void }> = (
 };
 
 const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; language?: string; initialModelId?: string; initialVersion?: number | null;
+  onMachiningOpen?: () => void;
   navigation?: React.ReactNode;
   staffNavigation?: boolean;
   navigationChild?: boolean;
@@ -100,11 +104,12 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   leaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   /** the box of the editor on the page, shared by every loop that asks for it */ place: React.MutableRefObject<HTMLDivElement | null>;
   pinnedByAssembly?: number | null;
-  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, initialVersion = null, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, place, leaveRef, pinnedByAssembly, row = null }) => {
+  /** the row of the page that takes the controls; without it they are a row of their own */ row?: HTMLElement | null }> = ({ projectId, first, language, initialModelId, initialVersion = null, navigation, staffNavigation = false, navigationChild = false, navigationBusy = false, prefetchRoot, onNavigationSource, place, leaveRef, pinnedByAssembly, row = null, onMachiningOpen }) => {
   const { t } = useTranslation('model3d');
   const pickKey = `project.cad.pick.${projectId}`;
   const [capable] = useState(editorSupported);
   const [list, setList] = useState(first);
+  const [machining, setMachining] = useState<{ verdict?: string; issues?: number } | null>(null);
   const [picked, setPicked] = useState(() => { const kept = initialModelId ?? readView(pickKey, (raw) => (typeof raw === 'string' ? raw : null)); return first.models.some((m) => m.id === kept) ? kept! : first.models[0]?.id ?? ''; });
   const [versions, setVersions] = useState<CadVersion[]>([]);
   const [right, setRight] = useState<MyRight>(NO_RIGHT);
@@ -194,6 +199,22 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
   const ownSourceUnsaved = dirty || state.pending || typedUnsaved;
   const localUnsaved = ownSourceUnsaved || assemblyDirty;
   const displayedVersion = basedOn || pinnedVersion || view?.version || model?.version || 0;
+  useEffect(() => {
+    setMachining(null);
+    if (!picked || !displayedVersion) return;
+    return startMachiningVerdictPoll(displayedVersion,
+      () => developmentApi.machiningVerdict(projectId, picked, displayedVersion) as Promise<MachiningVerdict>,
+      (value) => {
+        if (value.state !== 'ready' || !value.parts?.length) return;
+        const info = value.parts.map(verdictInfo);
+        const issues = info.reduce((sum,p) => sum + (p.kind === 'warning' ? Math.max(1,p.count) : p.count), 0);
+        const bad = info.some((p) => p.kind === 'error');
+        const warning = info.some((p) => p.kind === 'warning' || p.kind === 'unknown');
+        setMachining({ verdict: bad ? 'cannot' : warning ? 'warning' : 'can', issues });
+      },
+      () => !document.hidden,
+      (listener) => { document.addEventListener('visibilitychange', listener); return () => document.removeEventListener('visibilitychange', listener); });
+  }, [projectId, picked, displayedVersion]);
   const profileKey = `${projectId}:${picked}:${displayedVersion}`;
   const profile = list.can_edit && capable && profileEntry?.key === profileKey ? profileEntry.value : null;
   const canSave = right.state === 'editing' && basedOn === newest && !!profile;
@@ -850,6 +871,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
       {model && mark && <Tooltip title={t(mark.behind ? 'cad.openOlderTip' : 'cad.openLatestTip', { version: displayedVersion, newest, next: newest + 1 })}>
         <Chip size="small" variant={mark.behind ? 'filled' : 'outlined'} color={mark.behind ? 'warning' : 'success'} data-testid="cad-open-version" sx={{ flexShrink: 0 }}
           label={t(mark.behind ? 'cad.openOlder' : 'cad.openLatest', { version: displayedVersion, newest })} /></Tooltip>}
+      {machining && <Chip size="small" clickable onClick={() => { writeView(`machining.${projectId}`, { model: picked, part: '' }); onMachiningOpen?.(); }} color={machining.verdict === 'can' ? 'success' : machining.verdict === 'cannot' ? 'error' : 'warning'} label={machiningText(language,machining.verdict === 'can' ? 'chipCan' : 'chipPlaces',{count:machining.issues},(key,vars)=>t(key,{ns:'development',...vars}))} />}
       {(mark?.offerNewest || offerWhole) && (() => { const action = offerNeeded ? latestVersionAction({ shown: displayedVersion, newest, copy: copyOffer?.key === offerKey && copyOffer.state === 'ready' ? 'done' : 'building', sameVersionWhole: offerWhole }) : 'ready'; return <Button size="small" variant={action === 'ready' ? 'contained' : 'outlined'} color={action === 'ready' ? 'primary' : undefined} sx={btn} disabled={working || action !== 'ready'} onClick={() => void showLatest()} data-testid="cad-latest">{action === 'preparing' ? t('cad.latestPreparing', { version: newest }) : t('cad.latestReady', { version: newest })}</Button>; })()}
       {model && capable && list.can_edit && (whole || right.state === 'none' || right.state === 'lost') && <Tooltip title={blocked ? t(blocked === 'preparing' ? 'cad.editWhenReady' : 'cad.editNewestOnly', { version: newest }) : ''}><span><Button size="small" variant="contained" sx={btn} disabled={working || blocked === 'preparing'} onClick={() => void edit()} data-testid="cad-edit">{t(right.state === 'lost' ? 'cad.askAgain' : 'cad.edit')}</Button></span></Tooltip>}
       {model && list.can_publish && <>
@@ -976,7 +998,7 @@ const ProjectCadModelsInner: React.FC<{ projectId: string; first: CadModelList; 
 
 /** Navigation stays mounted while each project's editor is replaced.  The part list
  * is supplied only by the assembly endpoint, which filters inaccessible projects. */
-const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null; takeLinkItem?: (projectId: string) => string | undefined; onLinkOpened?: () => void }> = ({ projectId, first, language, staff, row = null, takeLinkItem, onLinkOpened }) => {
+const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; language?: string; staff: boolean; row?: HTMLElement | null; takeLinkItem?: (projectId: string) => string | undefined; onLinkOpened?: () => void; onMachiningOpen?: () => void }> = ({ projectId, first, language, staff, row = null, takeLinkItem, onLinkOpened, onMachiningOpen }) => {
   const { t } = useTranslation('model3d');
   const [linked, setLinked] = useState(() => linkedCadModel(takeLinkItem?.(projectId), first.models));
   useEffect(() => { onLinkOpened?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1062,7 +1084,7 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
       first={target?.first ?? rootList} initialModelId={target?.modelId ?? rootId} initialVersion={target ? null : linked?.version ?? null} pinnedByAssembly={target?.pin} language={language} row={row}
       prefetchRoot={rootId && rootVersion > 0 ? { projectId, modelId: rootId, version: rootVersion } : undefined}
       navigation={navigation || <></>} staffNavigation={staff && !target} navigationChild={!!target} navigationBusy={switching}
-      onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} place={place} />
+      onNavigationSource={target ? undefined : onNavigationSource} leaveRef={leaveRef} place={place} onMachiningOpen={onMachiningOpen} />
   </>;
 };
 

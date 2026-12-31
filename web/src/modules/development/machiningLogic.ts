@@ -1,0 +1,38 @@
+export interface Interval { low?: number; nominal?: number; high?: number }
+export interface PartVerdict { verdict?: string; issue_count?: number }
+export function worst(v?: Interval | null): string { const n = v?.high ?? v?.nominal; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
+export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'error'|'unchecked'|'unknown'; count: number; tool?: string } {
+  const raw = part.verdict ?? '';
+  const statedCount = raw.match(/(\d+)\s+places?/i)?.[1];
+  const count = statedCount === undefined ? part.issue_count ?? 0 : Number(statedCount);
+  if (/^(could not be checked|calculation failed)/i.test(raw)) return {kind:'unchecked',count:0};
+  if (/^(not|cannot)/i.test(raw)) return {kind:'error',count};
+  if (/^needs/i.test(raw)) return {kind:'warning',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
+  if (/^(check|look|gear-cutting process review)/i.test(raw) || count) return {kind:'warning',count};
+  if (/^(ready|can be made)/i.test(raw)) return {kind:'success',count:0};
+  return {kind:'unknown',count};
+}
+export function completedVersion(model:{version:number;display_version?:number;last_finished_version?:number;state:string}):number|undefined { return model.display_version ?? model.last_finished_version ?? (model.state==='ready' ? model.version : undefined); }
+export function regionNames(route:ReadonlyArray<{id:string;regions?:string[]}>,id:string|null):Set<string> {return new Set(route.find((op)=>op.id===id)?.regions?.map((r)=>`region:${r}`)??[]);}
+export function operationForRegion(route:ReadonlyArray<{id:string;regions?:string[]}>,region:string):string|null {return route.find((op)=>op.regions?.includes(region))?.id??null;}
+export function indexedDrillingTitle(op:{title:string;type?:string;included?:boolean;side_up?:number[]|null},stockVariant?:string,stockAxis?:number[]|null,label='4th-axis indexing / live tools'):string {
+  if (stockVariant!=='round_turn_mill' || op.type!=='drilling' || op.included===false || /4th.axis|live tools/i.test(op.title)) return op.title;
+  const unit=(values?:number[]|null):number[]|null=>{
+    if (!Array.isArray(values) || values.length!==3 || !values.every((v)=>typeof v==='number' && Number.isFinite(v))) return null;
+    const length=Math.hypot(...values);
+    return length>1e-9 ? values.map((v)=>v/length) : null;
+  };
+  const side=unit(op.side_up), axis=unit(stockAxis===undefined?[0,0,1]:stockAxis);
+  if (!side || !axis || Math.abs(side.reduce((sum,v,i)=>sum+v*axis[i],0))>=.05) return op.title;
+  return `${op.title} — ${label}`;
+}
+export function machiningReasonKey(raw?: string, state?: string): string {
+  if (state === 'too_large') return 'reasonTooLarge';
+  const value = (raw ?? '').toLowerCase();
+  if (value.includes('timeout') || value.includes('timed_out') || value.includes('exceeded 180 seconds')) return 'reasonTimeout';
+  if (value.includes('memory') || value.includes('out of') || value.includes('oom') || value.includes('exceeded 4 gib')) return 'reasonMemory';
+  if (value.includes('material')) return 'reasonMaterial';
+  if (value.includes('no_selected_parts') || value.includes('no parts') || value.includes('no_parts') || value.includes('no machined components')) return 'reasonParts';
+  if (value.includes('model source') || value.includes('step is not available')) return 'reasonSource';
+  return 'unknownReason';
+}

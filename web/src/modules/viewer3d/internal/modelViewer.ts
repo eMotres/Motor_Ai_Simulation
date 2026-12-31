@@ -588,10 +588,21 @@ export class ModelViewer {
     });
     if (!hits.length) { if (!this.measuring) this.onSelect(null); return; }
     if (!this.measuring) {
-      let node: Object3D | null = hits[0].object;
+      // Machining's region overlay coincides with the base STEP shell. Prefer its
+      // linked surface when both ray hits are at the same physical place.
+      const regionHit = hits.find((hit) => hit.distance <= hits[0].distance + 0.1 && (() => {
+        let parent: Object3D | null = hit.object;
+        while (parent) { if (parent.name.startsWith('region:')) return true; parent = parent.parent; }
+        return false;
+      })());
+      const chosenHit = regionHit ?? hits[0];
+      let node: Object3D | null = chosenHit.object;
       while (node && !this.groups.some((g) => g.node === node)) node = node.parent;
-      const face = (hits[0].object as Mesh).geometry?.getAttribute('aFace');
-      this.onSelect(node ? face && hits[0].face ? `${node.name}/${face.getX(hits[0].face.a)}` : node.name : null);
+      const face = (chosenHit.object as Mesh).geometry?.getAttribute('aFace');
+      const machiningRegion = node && this.groups.some((g) => g.node === node && g.part.family === 'machining')
+        ? (() => { let picked: Object3D | null = chosenHit.object; while (picked && picked !== node) { if (picked.name.startsWith('region:')) return picked.name; picked = picked.parent; } return null; })()
+        : null;
+      this.onSelect(machiningRegion ?? (node ? face && chosenHit.face ? `${node.name}/${face.getX(chosenHit.face.a)}` : node.name : null));
       return;
     }
     if (this.picks.length >= 2) this.clearMarks();

@@ -1,0 +1,117 @@
+{
+  "schema_version": "machining.rates/3",
+  "source": "assumed",
+  "material": "6061 aluminium",
+  "material_profiles": {
+    "aluminium": {"density_kg_mm3": 2.7e-06, "material_EUR_kg": 8.0},
+    "steel": {"density_kg_mm3": 7.85e-06, "material_EUR_kg": 5.0,
+      "roughing": {"tool": "D10", "vc_m_min": 120.0, "rpm_cap": 12000.0,
+        "teeth": 4, "fz_mm": 0.035, "ap_mm": 3.0, "ae_mm": 1.0, "rest_skin_mm": 0.15},
+      "milling": {"vc_m_min": 120.0, "rpm_cap": 12000.0, "teeth": 4,
+        "fz_mm": 0.025, "ap_D_fraction": 0.4, "ap_cap_mm": 3.0,
+        "ae_D_fraction": 0.1, "finish_feed_fraction": 0.6,
+        "finish_stepover_D_fraction": 0.1},
+      "turning": {"rough_mrr_mm3_min": 6500.0, "bore_mrr_mm3_min": 1500.0,
+        "finish_area_mm2_min": 4500.0, "chuckings": 2,
+        "radial_stock_left_mm": 0.3, "profile_pitch_mm": 0.2,
+        "finish_vc_m_min": 120.0, "finish_feed_mm_rev": 0.07,
+        "rpm_cap": 3500.0}}
+  },
+  "currency": "EUR",
+  "meaning": "Small CNC shop planning assumptions, not supplier data or validated feeds. Adaptive roughing with chip clearance, rigid workholding and suitable aluminium cutters required.",
+  "density_kg_mm3": 2.7e-06,
+  "material_EUR_kg": 8.0,
+  "hourly_EUR": {
+    "machine": 60.0,
+    "bench": 35.0,
+    "inspection": 45.0
+  },
+  "range_factors": {
+    "low": 0.7,
+    "high": 1.7
+  },
+  "preparation_min": 15.0,
+  "stock_saw_min": 3.0,
+  "clamp_min_per_setup": 3.0,
+  "index_min_per_angle": 0.4,
+  "tool_change_min": 0.25,
+  "rapid_fraction_of_cutting": 0.15,
+  "roughing": {
+    "tool": "D10",
+    "vc_m_min": 250.0,
+    "rpm_cap": 18000.0,
+    "teeth": 3,
+    "fz_mm": 0.05,
+    "ap_mm": 6.0,
+    "ae_mm": 1.5,
+    "rest_skin_mm": 0.15
+  },
+  "milling": {
+    "vc_m_min": 250.0,
+    "rpm_cap": 18000.0,
+    "teeth": 3,
+    "fz_mm": 0.035,
+    "ap_D_fraction": 0.6,
+    "ap_cap_mm": 6.0,
+    "ae_D_fraction": 0.15,
+    "finish_feed_fraction": 0.75,
+    "finish_stepover_D_fraction": 0.15
+  },
+  "finish_fz_by_diameter": {
+    "1": 0.006,
+    "2": 0.012,
+    "3": 0.02,
+    "4": 0.025,
+    "6": 0.035,
+    "10": 0.05
+  },
+  "drilling": {
+    "vc_m_min": 70.0,
+    "rpm_cap": 10000.0,
+    "feed_mm_rev": 0.06,
+    "peck_factor": 1.5,
+    "position_min_per_hole": 0.06,
+    "countersink_min_per_face": 0.06
+  },
+  "turning": {
+    "rough_mrr_mm3_min": 14000.0,
+    "bore_mrr_mm3_min": 3000.0,
+    "finish_area_mm2_min": 8000.0,
+    "chuckings": 2,
+    "radial_stock_left_mm": 0.3,
+    "profile_pitch_mm": 0.2,
+    "finish_vc_m_min": 200.0,
+    "finish_feed_mm_rev": 0.08,
+    "rpm_cap": 4000.0,
+    "finish_rate_basis": "Assumed facing area rate = 1000*Vc*f/2 = 8000 mm2/min; cap by outer diameter at 4000 rpm. Cylinders use the same conservative facing-area rate."
+  },
+  "deburr": {
+    "fixed_min": 2.0,
+    "min_per_1000_mm2": 0.35
+  },
+  "inspection": {
+    "base_min": 4.0,
+    "min_per_point": 1.0
+  },
+  "coating": {
+    "mask_min": 5.0,
+    "process_min": 30.0,
+    "fixed_EUR": 15.0
+  },
+  "threads": {
+    "min_per_hole": 0.5
+  },
+  "split": {
+    "minimum_removed_fraction": 0.65,
+    "half_stock_allowance_mm": 1.0,
+    "joint_finish_allowance_mm": 0.5,
+    "screws": 4,
+    "screw_mass_kg_each": 0.0008,
+    "screw_EUR_each": 0.3,
+    "joint_drill_tap_min_per_screw": 1.5,
+    "fit_min": 3.0,
+    "assembly_min": 5.0,
+    "extra_inspection_min": 5.0,
+    "joint_tolerance_assumed_mm": 0.02
+  }
+}

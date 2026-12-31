@@ -22,7 +22,7 @@ import zlib
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 #: the version the models are checked with; another one is reported by the checker, never used silently
-PINNED_VERSION = "0.75.0"
+PINNED_VERSION = "0.78.0"
 FILES_SCHEMA = "motres-solidcraft-files/1"
 WHOLE_PACKING_REVISION = 2
 DEFAULT_TIMEOUT_S = 600

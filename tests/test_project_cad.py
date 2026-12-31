@@ -598,7 +598,7 @@ def test_the_packed_copy_has_the_same_rights_as_the_source_and_is_traced(client)
     built = client.models.parent / "project_files" / mid / "v0001"
     built.mkdir(parents=True)
     (built / "open.sc").write_bytes(body)
-    record = {"state": "done", "name": "../Мотор 80/12 v3", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "program": "0.75.0",
+    record = {"state": "done", "name": "../Мотор 80/12 v3", "model_sha256": hashlib.sha256(source.read_bytes()).hexdigest(), "program": "0.78.0",
               "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
     (built / "open.json").write_text(json.dumps(record))
     before = audit(client)

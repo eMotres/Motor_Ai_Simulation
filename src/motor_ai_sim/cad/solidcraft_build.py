@@ -24,7 +24,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim.cad import solidcraft as SC
 from motor_ai_sim.cad import solidcraft_view as V

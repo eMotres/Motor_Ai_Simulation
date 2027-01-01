@@ -7,6 +7,7 @@ height fields; otherwise the operation is visibly unsupported.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import time
 from pathlib import Path
@@ -57,6 +58,14 @@ def _route(part: dict) -> tuple[list[dict], str | None]:
     if isinstance(route, list):
         return route, None
     return [], None
+
+
+def route_signature(part: dict) -> str:
+    """Identity of the actual selected source rows, including model tool choice."""
+    operations, route_id = _route(part)
+    raw = json.dumps({'route_id': route_id, 'operations': operations},
+                     sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _stage(operation: dict) -> str:
@@ -283,6 +292,7 @@ def build_process(part: dict, result: dict, setups: list[dict], model: dict,
         "units": "mm",
         "is_nc_program": False,
         "route_id": route_id,
+        "source_route_sha256": route_signature(part),
         "provenance": {"height_fields": "supplied_checker_grids" if has_live_grids else "missing",
                        "input_sha256": result.get("input_sha256", model.get("input_sha256"))},
         "resolution_mm": _finite(pitch_mm) or _finite(result.get("resolution", {}).get("reach_grid_mm")),

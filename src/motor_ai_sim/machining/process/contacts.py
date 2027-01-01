@@ -249,6 +249,14 @@ def _full_center_poses(motion):
     pitch = float(_value(grid, "pitch"))
     top, bottom = float(_value(grid, "top")), float(_value(grid, "bottom"))
     start, span = int(motion.get("start_tick", 0)), int(motion.get("tick_span", 1))
+    clock = motion.get("motion_clock")
+    def timed(raw_tick):
+        if not clock:
+            return int(raw_tick)
+        fraction = (raw_tick-start)/max(1, span)
+        mapped = np.interp(fraction, [row[0] for row in clock],
+                           [row[1] for row in clock])
+        return int(min(start+span-1, math.ceil(start+mapped*span-1e-10)))
     order = np.asarray(motion.get("order"), dtype=np.int64)
     order_span = int(motion.get("order_span") or max(1, int(order.max()) + 1))
     step_down = motion.get("step_down")
@@ -257,21 +265,28 @@ def _full_center_poses(motion):
     xy = np.stack((origin_xy[0] + xx * pitch, origin_xy[1] + yy * pitch), axis=-1)
     if step_down and float(step_down) > 0:
         ap = float(step_down)
-        nlevels = max(1, int(math.ceil((top - bottom + 2.) / ap)))
+        explicit = (motion.get('source') or {}).get('replay_rough_levels_mm')
+        heights = (np.asarray(explicit, float) if explicit is not None else
+                   top - np.arange(max(1, int(math.ceil((top-bottom+2.)/ap))))*ap)
+        nlevels = len(heights)
         for level in range(nlevels):
-            z = top - level * ap
+            z = float(heights[level])
             valid = np.isfinite(tip) & (tip <= z + pitch * .5)
             for row, col in np.argwhere(valid):
                 rank = level * order_span + int(order[row, col])
-                tick = start + min(max(0, span - 1), rank * span // max(1, nlevels * order_span))
+                denominator = max(1, nlevels * order_span)
+                tick = start + max(1, min(span - 1,
+                                          (rank*span+denominator-1)//denominator))
                 local = np.asarray([xy[row, col, 0], xy[row, col, 1], z])
-                yield local @ frame, int(tick)
+                yield local @ frame, timed(tick)
     else:
         for row, col in np.argwhere(np.isfinite(tip)):
             rank = int(order[row, col])
-            tick = start + min(max(0, span - 1), rank * span // max(1, order_span))
+            denominator = max(1, order_span)
+            tick = start + max(1, min(span - 1,
+                                      (rank*span+denominator-1)//denominator))
             local = np.asarray([xy[row, col, 0], xy[row, col, 1], tip[row, col]])
-            yield local @ frame, int(tick)
+            yield local @ frame, timed(tick)
 
 
 def assembly_contacts(operations, route, catalogue, setups, stock_initial, removed_at,

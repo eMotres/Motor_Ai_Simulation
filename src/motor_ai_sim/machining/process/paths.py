@@ -91,11 +91,19 @@ def milling_path(tip, grid, source, *, start_tick, end_tick):
         sweep_levels = 1
         level_heights = None
     else:
+        specified_levels = source.get('replay_rough_levels_mm')
         nlevels = max(1, int(math.ceil((top - bottom + 2.) / step_down)))
         levels = np.arange(nlevels, dtype=np.int32)
         nlevels_for_timing = nlevels
         sweep_levels = nlevels
-        level_heights = top - levels.astype(float) * step_down
+        level_heights = (np.asarray(specified_levels, dtype=float)
+                         if specified_levels is not None else top - levels.astype(float) * step_down)
+        if specified_levels is not None:
+            if level_heights.ndim != 1 or not len(level_heights) or not np.isfinite(level_heights).all():
+                raise ValueError('Explicit rough levels must be a non-empty finite sequence')
+            nlevels_for_timing = len(level_heights)
+            sweep_levels = len(level_heights)
+            levels = np.arange(len(level_heights), dtype=np.int32)
     nlevels = int(sweep_levels)
     safe_height = max(top, float(np.max(safe_tip[finite]))) + max(2. * pitch, 3.)
     tick_span = max(1, end_tick - start_tick)
@@ -294,6 +302,7 @@ def milling_path(tip, grid, source, *, start_tick, end_tick):
         "source_ae_mm": ae, "source_row_stride": row_stride,
         "primary_rows": primary, "cleanup_rows": [row for row in range(rows) if row not in primary_set],
         "step_down_mm": step_down, "level_count": nlevels,
+        "rough_level_heights_mm": level_heights.tolist() if not finish_mode else None,
         "displayed_levels": [int(value) for value in display_levels],
         "displayed_rows": display_rows,
         "finish_pass_order": ["detected_map_transitions", "floor_raster"] if finish_mode else None,
@@ -304,6 +313,7 @@ def milling_path(tip, grid, source, *, start_tick, end_tick):
         "time_basis": "checker-centre rank clock shared with dense removal; display link and ramp timestamps are rank anchors",
         "regeneration": {"stage": "rough" if step_down is not None else "finish",
                          "ae_mm": ae, "ap_mm": step_down,
+                         "rough_level_heights_mm": level_heights.tolist() if not finish_mode else None,
                          "start_tick": start_tick, "end_tick": end_tick},
         "tip_map": tip_map,
     }

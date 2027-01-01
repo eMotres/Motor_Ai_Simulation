@@ -33,6 +33,55 @@ VERSION = "machining-worker-4"
 _FILE_HASH_CACHE: dict[Path, tuple[int, int, str]] = {}
 
 
+def _load_replay_setups(folder: Path) -> list[dict]:
+    """Reload temporary checker maps before final model-route replay."""
+    import numpy as np
+    from .checker.kernel import Dexel
+    rows = read_json(folder / 'replay_setups.json')
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('Retained checker setup maps are missing')
+    setups = []
+    for row in rows:
+        name = row.get('height_file')
+        if not isinstance(name, str) or Path(name).name != name:
+            raise ValueError('Unsafe retained checker map name')
+        height = np.load(folder / name, mmap_mode='r', allow_pickle=False)
+        grid = Dexel(np.asarray(row['frame'], float), np.asarray(row['origin_mm'], float),
+                     float(row['pitch_mm']), height,
+                     float(row['top_mm']), float(row['bottom_mm']))
+        setups.append({'id': row['id'], 'grid': grid, 'frame': row['frame'],
+                       'direction': row.get('direction')})
+    return setups
+
+
+def _publish_final_route_replay(source_dir: Path | None, part_dir: Path,
+                                payload: dict, catalogue: dict) -> None:
+    """Publish replay only for the route selected after model tool selection."""
+    from .process.build import build_process, write_process, route_signature
+    from .process.artifact import describe_artifact, read_artifact
+    signature = route_signature(payload)
+    try:
+        if source_dir is None:
+            stored = json.loads(read_artifact(part_dir, payload.get('process') or {}))
+            if stored.get('source_route_sha256') != signature:
+                raise ValueError('Cached replay source route differs from final model tool selection')
+        else:
+            from .checker.freecad_adapter import load_geometry
+            model_data, triangles, _face_ids = load_geometry(source_dir)
+            replay = build_process(payload, read_json(source_dir / 'check.json'),
+                                   _load_replay_setups(source_dir), model_data, catalogue,
+                                   read_json(source_dir / 'rates.snapshot.json'), triangles=triangles)
+            if replay.get('source_route_sha256') != signature:
+                raise ValueError('Built replay source route differs from final model tool selection')
+            write_process(part_dir / 'process.json', replay)
+            payload['process'] = describe_artifact(part_dir)
+            payload['process']['route_id'] = replay.get('route_id')
+    except Exception as error:
+        (part_dir / 'process.json').unlink(missing_ok=True)
+        payload['process'] = {'available': False,
+                              'reason': 'Final selected route replay unavailable: ' + str(error)[:400]}
+
+
 @contextmanager
 def worker_lock(out: Path):
     """One host process owns the entire model queue at a time."""
@@ -425,6 +474,7 @@ def process_model(model: Path, files: Path, out: Path,
             published_parts = scratch / "published-parts"
             published_parts.mkdir()
             part_payloads = []
+            process_sources = {}
             for component in selected:
                 part_started = time.perf_counter()
                 name = component["name"]
@@ -458,17 +508,21 @@ def process_model(model: Path, files: Path, out: Path,
                     prior = _prior(out, model.name, target, fingerprint)
                     if prior:
                         payload = read_json(prior / "part.json")
+                        process_sources[key] = None
                         shutil.copyfile(prior / "scene.glb", part_dir / "scene.glb.tmp")
                         os.replace(part_dir / "scene.glb.tmp", part_dir / "scene.glb")
                     else:
                         staging = scratch / (key + "-job")
+                        process_sources[key] = staging
                         if engine:
                             payload = engine(Path(component["step"]), staging, rates,
-                                             config={"material": component["material"], "catalogue": catalogue}, name=name, design_features=features)
+                                             config={"material": component["material"], "catalogue": catalogue,
+                                                     "defer_process": True}, name=name, design_features=features)
                         else:
                             request = scratch / (key + "-request.json")
                             atomic_json(request, {"step": component["step"], "output": str(staging), "rates": rates, "catalogue_sha256": catalogue_sha,
-                                                  "config": {"material": component["material"], "catalogue": catalogue}, "name": name, "design_features": features})
+                                                  "config": {"material": component["material"], "catalogue": catalogue,
+                                                             "defer_process": True}, "name": name, "design_features": features})
                             memory_bytes = _child(request, "--part-job")
                             payload = read_json(staging / "part.json")
                         if not isinstance(payload, dict) or not (staging / "scene.glb").is_file():
@@ -500,8 +554,17 @@ def process_model(model: Path, files: Path, out: Path,
                 result["parts"].append(summary)
             apply_model_result(result, part_payloads, catalogue)
             for payload in part_payloads:
+                replay_started = time.perf_counter()
+                part_dir = published_parts / payload["id"]
+                source_dir = process_sources.get(payload["id"])
+                _publish_final_route_replay(source_dir, part_dir, payload, catalogue)
                 atomic_json(published_parts / payload["id"] / "part.json", payload)
                 atomic_json(published_parts / payload["id"] / "public.part.json", public_part(payload, False))
+                summary = next((row for row in result['parts'] if row['id'] == payload['id']), None)
+                if summary is not None:
+                    summary['calculation_seconds'] = round(
+                        summary['calculation_seconds'] + time.perf_counter() - replay_started, 3)
+                    atomic_json(part_dir / 'summary.json', summary)
             if not selected:
                 result["state"] = "no_parts"
                 result["error"] = "No machined components are selected"

@@ -3,7 +3,8 @@ import { processMessage } from './processMessages';
 import { Alert, Box, Button, FormControl, MenuItem, Paper, Select, Slider, Stack, Typography, useTheme } from '@mui/material';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, rawPoseTickForTimedRemoval, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { createFixtureGroup, createTable, createToolAssembly, frameCamera, placeTableForSetup, setupOrientation } from './processScene';
 import { processTimeline } from './processTimeline';
@@ -13,6 +14,7 @@ export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_ti
 export type ProcessOperation = {
   id:string; index:number; name:string; stage:'rough'|'finish'|'other'; kind:string; setup_index:number; path_sample_start?:number;time_start_tick?:number;time_end_tick?:number;
   full_path_spec?:FullPathSpec;
+  motion_clock?:Array<[number,number]>;
   frame:number[][]|null; axis_world?:number[]|null; path:ProcessPoint[];
   turning_profile?:{axis?:number[];axis_origin_mm?:number[]};
   tool?:{name?:string;catalogue_id?:string;dimensions_mm?:Record<string,number|null>;assembly?:Record<string,unknown>;missing_dimensions?:string[]};
@@ -22,7 +24,8 @@ export type MachiningProcessData = {
   schema_version:number; units:'mm'; is_nc_program:false; resolution_mm:number;
   calculation:{seconds:number;mesh_target?:{removed_target_voxels?:number};collision_report_limit_reached?:boolean;volume_check?:{checker_mm3:number|null;replay_mm3:number|null;relative_difference_pct:number|null;within_2_percent:boolean|null;target_cells_removed?:number|null;target_cells_removed_beyond_one_cell?:number|null;deep_target_gouge_mm3?:number|null}};
   operations:ProcessOperation[];
-  setups:Array<{index:number;id:string;axis:number[];frame:number[][];stock_bbox_mm:number[][];clamp_geometry_status:string;fixtures?:Array<{kind:'box';frame:number[][];center_world_mm:number[];size_mm:number[];assumed:true}>}>;
+  setups:Array<{index:number;id:string;axis:number[];frame:number[][];stock_bbox_mm:number[][];clamp_geometry_status:string;fixtures?:Array<{kind:'box';frame:number[][];center_world_mm:number[];size_mm:number[];assumed:true;shape_assumption?:string;local_bbox_mm?:number[][]|null;no_safe_grip?:boolean;soft_jaw_cutout?:{origin_local_xy_mm:number[];pitch_mm:number;shape_yx:number[];encoding:string;mask_base64:string;clearance_mm:number;frame:number[][]}|null}>}>;
+  workholding?:{status:string;setup_1_id?:string;setup_2_id?:string;jaw_top_local_z_mm?:number|null;base_top_local_z_mm?:number|null;base_volume_mm3?:number|null;extra_minutes_estimate?:number|null;estimate_basis?:string;base_removed_in_setup_2_mm3?:number|null;route_minutes_unchanged?:boolean;assumed_stock_extension_mm?:number|null;assumed_support_depth_below_target_mm?:number|null};
   stock:{origin_mm:number[]|null;shape:number[]|null;pitch_mm:number|null;encoding:RemovalEncoding;removed_at_base64:string|null;valid?:boolean;reason?:string;stock_shape?:'box'|'round'};
   time_fields?:Array<{setup_index:number;shape:number[];origin_mm:number[];pitch_mm:number;encoding:RemovalEncoding;removed_at_base64:string}>;
   collisions:Array<{operation_id:string;component:string;place?:string;against?:string;point_mm?:number[];checker_agrees?:boolean;detail?:string;sample_index?:number;approximation_mm?:number}>;
@@ -49,6 +52,8 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   const op=timeline.entries[opIndex];
   const reviewedContacts=useMemo(()=>reviewProcessContacts(data),[data]);
   const displaySetups=useMemo(()=>correctAssumedViseSetups(data.setups),[data.setups]);
+  const activeSetup=displaySetups.find(setup=>setup.index===op?.setup_index);
+  const noSafeGrip=!!activeSetup&&(activeSetup.clamp_geometry_status.includes('no safe grip')||!!activeSetup.fixtures?.some(fixture=>fixture.no_safe_grip));
   const offsets=useMemo(()=>{const derived=operationSampleOffsets(data.operations);return data.operations.map((o,i)=>o.path_sample_start??derived[i]??0);},[data.operations]);
   const shape=Array.isArray(data.stock.shape)?data.stock.shape:[0,0,0];
   const voxelCount=shape.reduce((a,b)=>a*Math.max(0,Math.floor(b)),1);
@@ -58,7 +63,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   useEffect(()=>{let live=true;const spec=op?.full_path_spec;if(!op||!spec?.tip_map)return;void decodeFullTipMap(spec).then(map=>{if(live&&map)setFullTipState({operation:op,map});}).catch(()=>{});return()=>{live=false;};},[op]);
   const fullTipMap=fullTipState?.operation===op?fullTipState.map:undefined;
   useEffect(()=>{let live=true;setRemoval(null);setDecodeFailed(false);if(!data.stock.removed_at_base64||data.stock.valid===false)return;void decodeRemovalPayload(data.stock.removed_at_base64,voxelCount,data.stock.encoding).then(value=>{if(live)setRemoval(value);}).catch(()=>{if(live){setRemoval(new Uint32Array(0));setDecodeFailed(true);}});return()=>{live=false;};},[data.stock.removed_at_base64,data.stock.encoding,data.stock.valid,voxelCount]);
-  useEffect(()=>{if(sceneRef.current){sceneRef.current.background=new THREE.Color(theme.palette.mode==='light'?'#eef2f4':'#18232b');requestSceneDraw.current();}},[theme.palette.mode]);
+  useEffect(()=>{if(sceneRef.current){sceneRef.current.background=new THREE.Color(theme.palette.mode==='light'?'#f6f8f9':'#18232b');requestSceneDraw.current();}},[theme.palette.mode]);
   const cutoff=typeof op?.time_start_tick==='number'&&typeof op?.time_end_tick==='number'
     ? Math.floor(op.time_start_tick+(op.time_end_tick-op.time_start_tick+1)*fraction)-1
     : (offsets[data.operations.indexOf(op)]??0)+Math.floor((op?.path.length??0)*fraction)-1;
@@ -71,15 +76,17 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   useEffect(()=>{
     const host=canvasHost.current;
     if(!host||!removal||removal.length!==voxelCount||data.stock.valid===false||!data.stock.origin_mm||!data.stock.pitch_mm||shape.some(v=>!Number.isFinite(v)||v<=0))return;
-    const scene=new THREE.Scene();sceneRef.current=scene;scene.background=new THREE.Color(theme.palette.mode==='light'?'#eef2f4':'#18232b');
+    const scene=new THREE.Scene();sceneRef.current=scene;scene.background=new THREE.Color(theme.palette.mode==='light'?'#f6f8f9':'#18232b');
     const camera=new THREE.PerspectiveCamera(42,1,.1,100000);camera.up.set(0,0,1);
-    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;host.appendChild(renderer.domElement);
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.95;host.appendChild(renderer.domElement);
+    const room=new RoomEnvironment(),pmrem=new THREE.PMREMGenerator(renderer),environment=pmrem.fromScene(room);
+    scene.environment=environment.texture;pmrem.dispose();disposeTree(room);
     const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=false;
-    scene.add(new THREE.HemisphereLight(0xffffff,0x29354a,2));const light=new THREE.DirectionalLight(0xffffff,2.4);light.position.set(-1,-2,3);scene.add(light);
+    scene.add(new THREE.HemisphereLight(0xffffff,0x29354a,1));const light=new THREE.DirectionalLight(0xffffff,2.4);light.position.set(-1,-2,3);scene.add(light);
     const [nx,ny,nz]=shape.map(Math.floor),pitch=data.stock.pitch_mm,origin=data.stock.origin_mm;
     const geometry=new THREE.BufferGeometry();
     const center=new THREE.Vector3(origin[0]+nx*pitch/2,origin[1]+ny*pitch/2,origin[2]+nz*pitch/2);const localOrigin=new THREE.Vector3(origin[0]-center.x,origin[1]-center.y,origin[2]-center.z);
-    const material=new THREE.MeshStandardMaterial({color:'#aeb8c4',roughness:.72,metalness:.08,vertexColors:true});
+    const material=new THREE.MeshStandardMaterial({color:'#9fb0c2',roughness:.5,metalness:.55,vertexColors:true});
     const sceneRoot=new THREE.Group();sceneRootRef.current=sceneRoot;sceneRoot.position.copy(center);scene.add(sceneRoot);
     const stockPivot=new THREE.Group();stockPivotRef.current=stockPivot;stockPivot.userData.center=center.toArray();sceneRoot.add(stockPivot);
     const stock=new THREE.Mesh(geometry,material);stock.frustumCulled=false;stockPivot.add(stock);stockRef.current=stock;
@@ -93,7 +100,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     let raf=0;const draw=()=>{raf=0;controls.update();renderer.render(scene,camera);};const requestDraw=()=>{if(!raf)raf=requestAnimationFrame(draw);};
     requestSceneDraw.current=requestDraw;controls.addEventListener('change',requestDraw);
     let firstResize=true;const resize=()=>{const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;if(firstResize){frameCamera(camera,center,size);controls.target.copy(camera.userData.homeTarget);firstResize=false;}camera.updateProjectionMatrix();requestDraw();};const observer=new ResizeObserver(resize);observer.observe(host);resize();
-    return()=>{surfaceWorker.current?.dispose();surfaceWorker.current=null;requestSceneDraw.current=()=>{};if(raf)cancelAnimationFrame(raf);controls.removeEventListener('change',requestDraw);observer.disconnect();controls.dispose();disposeTree(scene);renderer.dispose();renderer.domElement.remove();stockRef.current=null;cutterRef.current=null;stockPivotRef.current=null;sceneRootRef.current=null;tableRef.current=null;markerRef.current=null;pathRootRef.current=null;sceneRef.current=null;fixtureGroups.current.clear();};
+    return()=>{surfaceWorker.current?.dispose();surfaceWorker.current=null;requestSceneDraw.current=()=>{};if(raf)cancelAnimationFrame(raf);controls.removeEventListener('change',requestDraw);observer.disconnect();controls.dispose();disposeTree(scene);environment.dispose();renderer.dispose();renderer.domElement.remove();stockRef.current=null;cutterRef.current=null;stockPivotRef.current=null;tableRef.current=null;markerRef.current=null;pathRootRef.current=null;sceneRef.current=null;fixtureGroups.current.clear();};
   },[data,displaySetups,removal,voxelCount]);
 
   // Build measured cutter and holder solids only when the operation changes; progress updates only move them.
@@ -128,7 +135,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     const contact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
     if(markerRef.current){markerRef.current.visible=!!contact;if(contact?.point_mm){const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);markerRef.current.position.fromArray(contact.point_mm).sub(center).applyQuaternion(target).add(center);}}
     if(cutterRef.current)cutterRef.current.visible=!!op?.path.length&&position.turn>=1;
-    if(cutterRef.current&&op?.path.length){const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,cutoff+1);const p=full??pointAtRouteTick(op.path,cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
+    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick);const p=full??pointAtRouteTick(op.path,cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
     if(stockPivotRef.current){
       const pivot=stockPivotRef.current,center=new THREE.Vector3().fromArray(pivot.userData.center);
       if(op?.kind.startsWith('turning')){
@@ -164,6 +171,10 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     <Box component="details" sx={{mt:1}}><Box component="summary" sx={{cursor:'pointer'}}>{t('machining.processDetails')}</Box>
       <Typography>{t('machining.notNc')}</Typography>
       {decodeFailed&&<Alert severity="error" sx={{my:.5}}>{t('machining.stockUnavailable')}</Alert>}
+      {noSafeGrip&&<Alert severity="error" sx={{my:.5}}>{t('machining.workholdingNoSafeGrip')}</Alert>}
+      {Number.isFinite(data.workholding?.base_volume_mm3)&&data.workholding!.base_volume_mm3!>0&&<Alert severity="warning" sx={{my:.5}}>{Number.isFinite(data.workholding?.extra_minutes_estimate)?t('machining.workholdingBase',{volume:data.workholding!.base_volume_mm3!.toFixed(1),minutes:data.workholding!.extra_minutes_estimate!.toFixed(1)}):t('machining.workholdingEstimateUnavailable',{volume:data.workholding!.base_volume_mm3!.toFixed(1)})}</Alert>}
+      {Number.isFinite(data.workholding?.assumed_stock_extension_mm)&&Number.isFinite(data.workholding?.assumed_support_depth_below_target_mm)&&<Typography variant="body2" sx={{my:.5}}>{t('machining.workholdingAssumedDimensions',{extension:data.workholding!.assumed_stock_extension_mm!.toFixed(1),depth:data.workholding!.assumed_support_depth_below_target_mm!.toFixed(1)})}</Typography>}
+      {!!activeSetup?.fixtures?.some(fixture=>fixture.soft_jaw_cutout&&!fixture.no_safe_grip)&&<Alert severity="warning" sx={{my:.5}}>{t('machining.softJawsAssumed')}</Alert>}
       {op&&!op.path.length&&<Alert severity="error" sx={{my:.5}}>{t('machining.operationPathUnavailable')}</Alert>}
       {data.limits.map((x,i)=><Alert severity="warning" key={`limit-${i}`} sx={{my:.5}}>{processMessage(x,t)}</Alert>)}
       {data.calculation.collision_report_limit_reached&&<Alert severity="warning" sx={{my:.5}}>{t('machining.collisionReportLimited')}</Alert>}
@@ -171,6 +182,8 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       {!data.verdict.agrees&&data.verdict.agrees!==false&&<Alert severity="warning" sx={{my:.5}}>{t('machining.collisionUnknown')}</Alert>}
       {!volumeKnown&&<Alert severity="warning" sx={{my:.5}}>{t('machining.volumeUnavailable')}</Alert>}
       {op?.tool?.missing_dimensions?.length&&<Alert severity="warning" sx={{my:.5}}>{t('machining.missingDimensions',{fields:op.tool.missing_dimensions.join(', ')})}</Alert>}
+      {op&&!op.kind.startsWith('turning')&&finite(op.tool?.dimensions_mm?.cutting_diameter)>0&&finite(op.tool?.dimensions_mm?.cutting_length)<=0&&<Alert severity="warning" sx={{my:.5}}>{t('machining.cuttingLengthUnavailable')}</Alert>}
+      {op&&!op.kind.startsWith('turning')&&finite(op.tool?.dimensions_mm?.shank_diameter)<=0&&<Alert severity="warning" sx={{my:.5}}>{t('machining.shankDiameterUnavailable')}</Alert>}
       {op&&/drill/i.test(`${op.kind} ${op.tool?.name??''}`)&&!finite(op.tool?.dimensions_mm?.point_angle_deg)&&<Alert severity="warning" sx={{my:.5}}>{t('machining.drillPointAssumed')}</Alert>}
       {op?.kind.startsWith('turning')&&(()=>{const d=object(object(object(op.tool?.assembly).insert).dimensions_mm);return !(finite(d.length)>0&&finite(d.width)>0&&finite(d.thickness)>0);})()&&<Alert severity="warning" sx={{my:.5}}>{t('machining.insertUnavailable')}</Alert>}
       {op?.tool?.assembly&&<Alert severity="warning" sx={{my:.5}}>{t('machining.displayExtentAssumed')}</Alert>}

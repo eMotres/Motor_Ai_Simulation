@@ -114,31 +114,75 @@ def _disk_min(field, radius):
 
 
 def _swept_level(tip, grid, layers, step_down, order, start_tick, tick_span,
-                 axial_level, order_span=None):
+                 axial_level, order_span=None, rough_levels=None):
     rows, cols = tip.shape
     order_span = int(order_span or (int(order.max())+1))
     sweep = np.full(tip.shape, RETAINED, np.uint16)
     for radius, offset in layers:
         if step_down:
-            level_index = max(0, int(math.ceil((grid.top-(axial_level-offset))/step_down-1e-8)))
-            cut_height = grid.top-level_index*step_down
-            nlevels = max(1, int(math.ceil((grid.top-grid.bottom+2.)/step_down)))
-            level_ticks = start_tick+np.minimum(
-                tick_span-1,
-                ((level_index*order_span+order.astype(np.uint32))*tick_span)//(nlevels*order_span))
+            if rough_levels is not None:
+                levels = np.asarray(rough_levels, float)
+                candidate = np.flatnonzero(levels <= axial_level-offset+1e-8)
+                if not candidate.size:
+                    continue
+                level_index = int(candidate[0])
+                cut_height = float(levels[level_index])
+                nlevels = len(levels)
+            else:
+                level_index = max(0, int(math.ceil((grid.top-(axial_level-offset))/step_down-1e-8)))
+                cut_height = grid.top-level_index*step_down
+                nlevels = max(1, int(math.ceil((grid.top-grid.bottom+2.)/step_down)))
+            denominator = nlevels*order_span
+            numerator = (level_index*order_span+order.astype(np.uint64))*tick_span
+            level_ticks = start_tick+np.maximum(1, np.minimum(
+                tick_span-1, (numerator+denominator-1)//denominator))
             centres = np.where(tip <= cut_height+grid.pitch*.5,
                                level_ticks, RETAINED).astype(np.uint16)
         else:
-            ticks = start_tick+np.minimum(tick_span-1,
-                                           (order.astype(np.uint32)*tick_span)//max(1, order_span))
+            ticks = start_tick+np.maximum(1, np.minimum(tick_span-1,
+                                           (order.astype(np.uint64)*tick_span+max(1, order_span)-1)//max(1, order_span)))
             centres = np.where(tip+offset <= axial_level+1e-8,
                                ticks, RETAINED).astype(np.uint16)
         first = _disk_min(centres, radius/grid.pitch).astype(np.uint16)
         np.minimum(sweep, first, out=sweep)
-    occupied = sweep != RETAINED
-    sweep[occupied] = (start_tick+((sweep[occupied].astype(np.uint32)-start_tick)//
-                                    TIME_QUANTUM_TICKS)*TIME_QUANTUM_TICKS).astype(np.uint16)
     return sweep
+
+
+def _motion_clock(raw_events, start_tick, end_tick):
+    """Schedule actual cutter visits over an operation's unchanged machine time.
+
+    Both the cutter pose and the removal field consume these same monotone
+    knots.  Air travel remains in the motion, but real cutting occupies the
+    operation rather than being concentrated at its beginning.
+    """
+    span = max(1, end_tick-start_tick)
+    fractions = np.clip((np.asarray(raw_events, dtype=float)-start_tick)/span, 0., 1.)
+    if not fractions.size:
+        return [[0., 0.], [1., 1.]]
+    values = np.quantile(fractions, [.1, .25, .5, .75, .9, 1.])
+    desired = [.1, .25, .5, .75, .9, .95]
+    knots = [[0., 0.]]
+    for raw, timed in zip(values, desired):
+        raw = float(raw)
+        if raw <= 0.:
+            continue
+        if raw <= knots[-1][0]+1e-12:
+            knots[-1][1] = max(knots[-1][1], timed)
+        else:
+            knots.append([raw, timed])
+    if knots[-1][0] >= 1.-1e-12:
+        knots[-1][1] = 1.
+    else:
+        knots.append([1., 1.])
+    return knots
+
+
+def _clock_ticks(raw_ticks, start_tick, end_tick, knots):
+    span = max(1, end_tick-start_tick)
+    raw = (np.asarray(raw_ticks, dtype=float)-start_tick)/span
+    timed = np.interp(raw, [row[0] for row in knots], [row[1] for row in knots])
+    # Ceil ensures conversion cannot report material gone before its pose.
+    return np.clip(np.ceil(start_tick+timed*span-1e-10), start_tick, end_tick-1).astype(np.uint16)
 
 
 def _target_mask(triangles, origin, shape, pitch):
@@ -151,6 +195,39 @@ def _target_mask(triangles, origin, shape, pitch):
     for low, high in zip(hits[0::2], hits[1::2]):
         target |= (z[:, None, None] >= low[None]) & (z[:, None, None] <= high[None])
     return target
+
+
+def _stock_grid_origin(box, original_box, triangles, pitch, part_volume, extension_axis):
+    """Place a voxel face on a thin part's exact lower support boundary."""
+    origin = np.floor(box[0]/pitch)*pitch
+    policy = 'world-zero floor lattice'
+    if extension_axis is None or triangles is None or part_volume <= 0:
+        return origin, policy
+    axis, sign, _added = extension_axis
+    original_span = original_box[1]-original_box[0]
+    stock_volume = float(np.prod(original_span))
+    if (stock_volume <= 0 or axis != int(np.argmin(original_span)) or
+            original_span[axis]/float(np.max(original_span)) > .2 or
+            part_volume/stock_volume >= .1):
+        return origin, policy
+    points = np.asarray(triangles, float).reshape(-1, 3)
+    # The assumed support is five millimetres from the exact CAD face. Step
+    # back by whole cells so the aligned face covers the entire stock box.
+    if sign > 0:
+        face = float(np.min(points[:, axis]))
+        steps = max(0, int(math.ceil((face-box[0, axis])/pitch-1e-10)))
+        origin[axis] = face-steps*pitch
+        if origin[axis] > box[0, axis]+1e-9:
+            origin[axis] -= pitch
+    else:
+        face = float(np.max(points[:, axis]))
+        steps_above = max(0, int(math.ceil((box[1, axis]-face)/pitch-1e-10)))
+        upper_face = face+steps_above*pitch
+        total_steps = max(1, int(math.ceil((upper_face-box[0, axis])/pitch-1e-10)))
+        origin[axis] = upper_face-total_steps*pitch
+        if origin[axis] > box[0, axis]+1e-9:
+            origin[axis] -= pitch
+    return origin, 'thin low-fill support: voxel face aligned to exact CAD support face'
 
 
 def _clamp_contacts(grid, tip, tool, source, clamp):
@@ -207,16 +284,41 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     """Replay exactly the selected mill route on checker-derived target maps."""
     started = time.perf_counter()
     box, stock, stock_mask = stock_geometry(part, result, model)
+    original_box = box.copy()
+    route, _ = _route(part)
+    mill_setup_ids = list(dict.fromkeys(source.get('setup') for source in route
+                                         if str(source.get('type') or '').lower() in ('milling', 'roughing')))
+    base_setup_id = mill_setup_ids[0] if len(mill_setup_ids) >= 2 else None
+    release_setup_id = mill_setup_ids[1] if len(mill_setup_ids) >= 2 else None
+    extension_axis = None
+    if base_setup_id and triangles is not None and not str(stock.get('form', '')).lower().startswith('round'):
+        source_setup = next((s for s in part.get('setups', []) if s.get('id') == base_setup_id), {})
+        frame = np.asarray(source_setup.get('frame'), float)
+        if frame.shape == (3, 3) and np.max(np.abs(frame[2])) > 1.-1e-8:
+            axis = int(np.argmax(np.abs(frame[2])))
+            sign = float(np.sign(frame[2, axis]))
+            target_min = float(np.min(np.asarray(triangles, float).reshape(-1, 3) @ frame[2]))
+            stock_min = float(np.min(np.asarray([[original_box[i, 0], original_box[j, 1], original_box[k, 2]]
+                              for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ frame[2]))
+            added = max(0., 5.-(target_min-stock_min))
+            if added > 0:
+                box = original_box.copy()
+                box[0 if sign > 0 else 1, axis] += -sign*added
+                extension_axis = (axis, sign, added)
     span = box[1]-box[0]
     pitch = min(PITCH_LIMIT, max(.05, float(pitch_mm or .2))) if span.max() <= 90 else max(.25, float(pitch_mm or .25))
-    ordinary_shape = np.ceil((box[1]-np.floor(box[0]/pitch)*pitch)/pitch).astype(int)
+    # Added holding stock must not silently lower the accepted target grid.
+    ordinary_shape = np.ceil((original_box[1]-np.floor(original_box[0]/pitch)*pitch)/pitch).astype(int)
     auto_refined = bool(triangles is not None and len(triangles) > 0 and
                         span.max() <= 90 and pitch >= .2-1e-8 and
                         int(np.prod(ordinary_shape)) <= 250_000 and
                         int(np.prod(ordinary_shape))*8 < 2_000_000)
     if auto_refined:
         pitch = .1
-    origin = np.floor(box[0]/pitch)*pitch
+    origin, origin_policy = _stock_grid_origin(
+        box, original_box, triangles, pitch,
+        float(model.get('volume_mm3') or (part.get('geometry') or {}).get('volume_mm3') or 0.),
+        extension_axis)
     shape = np.ceil((box[1]-origin)/pitch).astype(int)
     if int(np.prod(shape)) >= 60_000_000:
         raise ValueError('Selected stock exceeds the bounded replay grid')
@@ -227,8 +329,34 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     target = _target_mask(triangles, origin, shape, pitch)
     is_round = str(stock.get('form', '')).lower().startswith('round')
     initial = stock_mask((nz, ny, nx), pitch, origin)
+    original_stock_cells = int(np.count_nonzero(initial))
+    if extension_axis is not None:
+        axis, sign, _added = extension_axis
+        coordinates = (world_x, world_y, z_values)
+        lo = min(original_box[0, axis], box[0, axis])
+        hi = max(original_box[1, axis], box[1, axis])
+        extension = ((coordinates[axis] >= lo) & (coordinates[axis] <= hi) &
+                     ((coordinates[axis] < original_box[0, axis]) if sign > 0
+                      else (coordinates[axis] > original_box[1, axis])))
+        if axis == 0:
+            initial |= (extension[None, None, :] &
+                        (world_y[None, :, None] >= original_box[0, 1]) &
+                        (world_y[None, :, None] <= original_box[1, 1]) &
+                        (z_values[:, None, None] >= original_box[0, 2]) &
+                        (z_values[:, None, None] <= original_box[1, 2]))
+        elif axis == 1:
+            initial |= (extension[None, :, None] &
+                        (world_x[None, None, :] >= original_box[0, 0]) &
+                        (world_x[None, None, :] <= original_box[1, 0]) &
+                        (z_values[:, None, None] >= original_box[0, 2]) &
+                        (z_values[:, None, None] <= original_box[1, 2]))
+        else:
+            initial |= (extension[:, None, None] &
+                        (world_x[None, None, :] >= original_box[0, 0]) &
+                        (world_x[None, None, :] <= original_box[1, 0]) &
+                        (world_y[None, :, None] >= original_box[0, 1]) &
+                        (world_y[None, :, None] <= original_box[1, 1]))
     removed = np.full((nz, ny, nx), RETAINED, np.uint16)
-    route, _ = _route(part)
     if len(route) != len(payload['operations']):
         raise ValueError('Selected route changed during replay')
     payload.setdefault('collisions', [])
@@ -241,6 +369,129 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                            if r.get('id') == part.get('selected_machine_route')), {})
     clamp_rows = fixtures(part, selected_route, fixture_setups, box)
     payload['clamps'] = clamp_rows
+    # A sampled zero-clearance outline is cut from each assumed soft jaw.
+    # An empty contact band is reported as no safe grip, not drawn as contact.
+    for clamp in clamp_rows:
+        if clamp.get('setup_id') != release_setup_id or clamp.get('type') not in ('vice', 'soft_jaws'):
+            continue
+        clamp['type'] = 'soft_jaws'
+        frame = np.asarray(clamp['frame'], float)
+        jaw_solids = (clamp.get('solid') or {}).get('fixtures') or []
+        if target is not None and len(jaw_solids) == 2:
+            first_box = np.asarray(jaw_solids[0].get('local_bbox_mm'), float)
+            second_box = np.asarray(jaw_solids[1].get('local_bbox_mm'), float)
+            if first_box.shape == (2, 3) and second_box.shape == (2, 3):
+                axial_xy = world_x[None, :]*frame[2, 0]+world_y[:, None]*frame[2, 1]
+                local_y_xy = world_x[None, :]*frame[1, 0]+world_y[:, None]*frame[1, 1]
+                contact_y = []
+                for zi, zv in enumerate(z_values):
+                    axial = axial_xy+zv*frame[2, 2]
+                    band = target[zi] & (axial >= first_box[0, 2]-pitch*.5) & (axial <= first_box[1, 2]+pitch*.5)
+                    if np.any(band):
+                        contact_y.append((local_y_xy+zv*frame[1, 2])[band])
+                if contact_y:
+                    split_y = float(np.median(np.concatenate(contact_y)))
+                    first_box[1, 1] = split_y
+                    second_box[0, 1] = split_y
+                    for solid, bounds_local in zip(jaw_solids, (first_box, second_box)):
+                        solid['local_bbox_mm'] = bounds_local.tolist()
+                        corners_local = np.asarray([[bounds_local[i, 0], bounds_local[j, 1], bounds_local[k, 2]]
+                                                    for i in (0, 1) for j in (0, 1) for k in (0, 1)])
+                        corners_world = corners_local @ frame
+                        solid['bbox_mm'] = [corners_world.min(axis=0).tolist(), corners_world.max(axis=0).tolist()]
+        for solid in jaw_solids:
+            local_box = np.asarray(solid.get('local_bbox_mm'), float)
+            if local_box.shape != (2, 3) or target is None:
+                clamp['status'] = 'no_safe_grip'
+                continue
+            mask_origin = np.floor(local_box[0, :2]/pitch)*pitch
+            width = max(1, int(math.ceil((local_box[1, 0]-mask_origin[0])/pitch)))
+            depth = max(1, int(math.ceil((local_box[1, 1]-mask_origin[1])/pitch)))
+            mask = np.zeros((depth, width), np.uint8)
+            sampled_target_cells = 0
+            contact_witness = None
+            xy_x = world_x[None, :]*frame[0, 0]+world_y[:, None]*frame[0, 1]
+            xy_y = world_x[None, :]*frame[1, 0]+world_y[:, None]*frame[1, 1]
+            axial_xy = world_x[None, :]*frame[2, 0]+world_y[:, None]*frame[2, 1]
+            for zi, zv in enumerate(z_values):
+                axial = axial_xy+zv*frame[2, 2]
+                inside = (target[zi] &
+                          (axial >= local_box[0, 2]-pitch*.5) &
+                          (axial <= local_box[1, 2]+pitch*.5))
+                local_x = xy_x+zv*frame[0, 2]
+                local_y = xy_y+zv*frame[1, 2]
+                inside &= ((local_x >= local_box[0, 0]-pitch*.5) &
+                           (local_x <= local_box[1, 0]+pitch*.5) &
+                           (local_y >= local_box[0, 1]-pitch*.5) &
+                           (local_y <= local_box[1, 1]+pitch*.5))
+                if not np.any(inside):
+                    continue
+                centres_x, centres_y = local_x[inside], local_y[inside]
+                sampled_target_cells += len(centres_x)
+                if contact_witness is None and len(centres_x):
+                    contact_witness = [float(centres_x[0]), float(centres_y[0]), float(axial[inside][0])]
+                # Mark every jaw cell touched by a target voxel footprint.
+                # This is conservative at the retained sampling pitch.
+                ix0 = np.floor((centres_x-pitch*.5-mask_origin[0])/pitch).astype(int)
+                ix1 = np.floor((centres_x+pitch*.5-mask_origin[0]-1e-10)/pitch).astype(int)
+                iy0 = np.floor((centres_y-pitch*.5-mask_origin[1])/pitch).astype(int)
+                iy1 = np.floor((centres_y+pitch*.5-mask_origin[1]-1e-10)/pitch).astype(int)
+                for ix in (ix0, ix1):
+                    for iy in (iy0, iy1):
+                        good = (ix >= 0) & (ix < width) & (iy >= 0) & (iy < depth)
+                        mask[iy[good], ix[good]] = 1
+            solid['soft_jaw_cutout'] = {
+                'origin_local_xy_mm': mask_origin.tolist(),
+                'pitch_mm': pitch, 'shape_yx': [depth, width],
+                'encoding': 'bitset+base64',
+                'mask_base64': base64.b64encode(np.packbits(mask.ravel(), bitorder='little').tobytes()).decode('ascii'),
+                'clearance_mm': 0., 'frame': frame.tolist(),
+                'sampled_target_cells': sampled_target_cells,
+                'contact_witness_local_mm': contact_witness,
+                'sampling_gap_bound_mm': float(math.sqrt(2.)*pitch)}
+            solid['shape_assumption'] = 'soft jaw with sampled part-outline cutout'
+            if not np.any(mask) or np.all(mask):
+                clamp['status'] = 'no_safe_grip'
+    base_clamp = next((c for c in clamp_rows if c.get('setup_id') == base_setup_id
+                       and c.get('type') in ('vice', 'soft_jaws')), None)
+    base_top = None
+    base_frame = None
+    if base_clamp:
+        jaw_boxes = [(s.get('local_bbox_mm') or []) for s in
+                     (base_clamp.get('solid') or {}).get('fixtures') or []]
+        jaw_tops = [float(b[1][2]) for b in jaw_boxes if len(b) == 2]
+        if jaw_tops:
+            base_top = max(jaw_tops)+1.
+            base_frame = np.asarray(base_clamp['frame'], float)
+    base_region = None
+    base_deferred = None
+    if base_top is not None:
+        base_region = np.empty_like(initial)
+        axial_xy = (world_x[None, :]*base_frame[2, 0]+
+                    world_y[:, None]*base_frame[2, 1])
+        for zi, zv in enumerate(z_values):
+            base_region[zi] = initial[zi] & (axial_xy+zv*base_frame[2, 2] <= base_top+1e-8)
+            if target is not None:
+                base_region[zi] &= ~target[zi]
+        base_deferred = base_region.copy()
+        payload['workholding'] = {
+            'status': 'assumed_base_then_second_setup_removal',
+            'setup_1_id': base_setup_id, 'setup_2_id': release_setup_id,
+            'jaw_top_local_z_mm': base_top-1., 'base_top_local_z_mm': base_top,
+            'base_volume_mm3': None, 'extra_minutes_estimate': None,
+            'route_minutes_unchanged': True,
+            'original_stock_bbox_mm': original_box.tolist(),
+            'assumed_stock_bbox_mm': box.tolist(),
+            'voxel_origin_policy': origin_policy,
+            'assumed_stock_extension_mm': float(extension_axis[2]) if extension_axis else 0.,
+            'assumed_stock_extension_axis_world': (
+                (np.eye(3)[extension_axis[0]]*-extension_axis[1]).tolist()
+                if extension_axis else None),
+            'assumed_extension_volume_mm3': float(
+                (np.count_nonzero(initial)-original_stock_cells)*pitch**3),
+            'assumed_support_depth_below_target_mm': 5.,
+            'meaning': 'Non-target stock below setup-1 jaw top plus 1 mm is retained until setup 2.'}
+        payload['limits'].append('Holding base below setup-1 jaw top plus 1 mm is assumed; route machine minutes are unchanged.')
     payload['limits'] = [limit for limit in payload.get('limits', [])
                          if not limit.startswith('Fixture geometry is absent')]
     payload['limits'].append('Fixture solids are assumed from the selected setup; check clamp placement before machining.')
@@ -259,8 +510,13 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                         'center_world_mm': bounds.mean(axis=0).tolist(),
                         'size_mm': (bounds[1]-bounds[0]).tolist(),
                         'assumed': True, 'label': 'check clamp',
-                        'shape_assumption': solid.get('shape_assumption')})
+                        'shape_assumption': solid.get('shape_assumption'),
+                        'local_bbox_mm': solid.get('local_bbox_mm'),
+                        'soft_jaw_cutout': solid.get('soft_jaw_cutout'),
+                        'no_safe_grip': clamp.get('status') == 'no_safe_grip'})
             setup_row['fixtures'] = display_fixtures
+            if any(c.get('status') == 'no_safe_grip' for c in matching):
+                setup_row['clamp_geometry_status'] = 'no safe grip at sampled jaw contact band'
     reconstructed = []
     route_setup_ids = {s.get('setup') for s in route if s.get('setup')}
     for sid in sorted(route_setup_ids-set(setup_lookup)):
@@ -290,7 +546,10 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     tool_maps = {}
     expected_keep = initial.copy()
     operation_maps = []
-    for source, op in zip(route, payload['operations']):
+    first_release_ordinal = next((i for i, row in enumerate(route)
+                                  if row.get('setup') == release_setup_id and
+                                  str(row.get('type') or '').lower() == 'roughing'), None)
+    for ordinal, (source, op) in enumerate(zip(route, payload['operations'])):
         setup_id = source.get('setup')
         tool = _cutter(source, part)
         if tool is None or setup_id not in setup_lookup:
@@ -320,6 +579,19 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             continue
         if rest_skin:
             tip = tip+rest_skin
+        if source.get('setup') == base_setup_id and base_top is not None:
+            # The actual setup-1 cutter path cannot descend through its grip.
+            tip = np.maximum(tip, base_top)
+        if ordinal == first_release_ordinal and base_top is not None and step_down > 0:
+            stock_top = float((corners @ grid.frame[2]).max())
+            if stock_top > grid.top+rest_skin+grid.pitch:
+                facing = list(np.arange(stock_top, grid.top+rest_skin, -step_down))
+                facing.append(grid.top+rest_skin)
+                ordinary = [grid.top-i*step_down for i in range(max(1, int(math.ceil(
+                    (grid.top-grid.bottom+2.)/step_down))))]
+                source = dict(source, replay_rough_levels_mm=facing+ordinary)
+                grid = replace(grid, top=stock_top, dilation_cache={})
+                op['assumed_base_facing_levels_mm'] = facing
         # Independent checker-side expected map uses the original kernel,
         # separate from the path-time sweep below.
         expected = raw_expected+rest_skin
@@ -557,6 +829,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         swept_cache = {}
         query_specs.append({'grid': grid, 'tip': tip, 'expected': expected,
                             'layers': layers, 'step_down': step_down,
+                            'rough_levels': source.get('replay_rough_levels_mm'),
                             'order': order, 'start_tick': op['time_start_tick'],
                             'tick_span': tick_span, 'order_span': order_span,
                             'tree_cache': OrderedDict(),
@@ -569,6 +842,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         op_target_removed = 0
         op_target_witness = None
         op_removed = 0
+        op_event_ticks = []
         # Evaluate every stock cell. The checker envelope is used only for the
         # independent expected integration; removal is a disk sweep of path
         # centres admitted by the actual tip positions and cutter profile.
@@ -592,12 +866,15 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                     axial_level = float(level)/1e8 if cardinal_axis else float(level)*grid.pitch
                     swept_cache[level] = _swept_level(
                         tip, grid, layers, step_down, order, op['time_start_tick'],
-                        tick_span, axial_level, order_span)
+                        tick_span, axial_level, order_span,
+                        source.get('replay_rough_levels_mm'))
                 belonging = valid & (bins == level) & initial[zi]
                 sampled = swept_cache[level][jj[belonging], ii[belonging]]
                 events[belonging] = sampled
                 hit[belonging] = sampled != RETAINED
             new = hit & (removed[zi] == RETAINED)
+            if base_region is not None and source.get('setup') == base_setup_id:
+                new &= ~base_region[zi]
             op_removed += int(np.count_nonzero(new))
             if target is not None:
                 cut_target = new & target[zi]
@@ -607,9 +884,41 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                     row, col = np.argwhere(cut_target)[0]
                     op_target_witness = [float(world_x[col]), float(world_y[row]), float(zv)]
             removed[zi][new] = events[new]
+            if np.any(new):
+                op_event_ticks.append(events[new].astype(np.uint32))
             expected_keep[zi] &= ~(valid & (axial > expected[jj, ii]+1e-8))
         op['removed_cells'] = op_removed
         op['target_cells_removed'] = op_target_removed if target is not None else None
+        if op_removed:
+            # A compact audit of the same event clock consumed by the viewer.
+            # It makes chronology testable without serialising one field per
+            # frame and prevents a late sweep from being mistaken for an
+            # instantaneous removal.
+            op_events = np.concatenate(op_event_ticks) if op_event_ticks else np.empty(0, dtype=np.uint32)
+            lo, hi = int(op['time_start_tick']), int(op['time_end_tick'])
+            op_events = op_events[(op_events >= lo) & (op_events < hi)]
+            knots = _motion_clock(op_events, lo, hi)
+            op['motion_clock'] = knots
+            full_motion[ordinal]['motion_clock'] = knots
+            # Operation intervals are disjoint. Only cells first removed in
+            # this interval are transformed; earlier cuts keep their clock.
+            affected = initial & (removed >= lo) & (removed < hi)
+            removed[affected] = _clock_ticks(removed[affected], lo, hi, knots)
+            op_events = _clock_ticks(op_events, lo, hi, knots)
+            for point in op['path']:
+                point['tick'] = int(_clock_ticks(point['tick'], lo, hi, knots))
+            progress = {}
+            for fraction in (0.25, 0.5, 0.75):
+                cut = lo + fraction * max(1, hi - lo)
+                progress[str(int(fraction * 100))] = {
+                    'tick': int(cut),
+                    'removed_cells': int(np.count_nonzero(op_events <= cut)),
+                    'removed_volume_mm3': float(np.count_nonzero(op_events <= cut) * pitch ** 3),
+                }
+            op['removal_progress'] = progress
+            op['real_volume_completion_tick'] = int(np.max(op_events)) if op_events.size else None
+            op['real_volume_not_before_80pct'] = bool(
+                not op_events.size or np.max(op_events) >= lo + .8 * max(1, hi - lo))
         if op_target_removed:
             payload['collisions'].append({
                 'operation_id': op.get('id'), 'setup_id': source.get('setup'),
@@ -617,6 +926,29 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                 'point_mm': op_target_witness, 'detail': 'A target voxel centre was removed by the sweep.',
                 'severity': 'target cell removed', 'color': 'red',
                 'sampled_target_cells': op_target_removed})
+    if base_deferred is not None:
+        base_volume = float(np.count_nonzero(base_deferred)*pitch**3)
+        payload['workholding']['base_volume_mm3'] = base_volume
+        first_release = next((source for source in route
+                              if source.get('setup') == release_setup_id and
+                              str(source.get('type') or '').lower() in ('milling', 'roughing')), {})
+        mrr = float(first_release.get('mrr_mm3_min') or
+                    (first_release.get('basis') or {}).get('mrr_mm3_min') or 0.)
+        mrr_basis = 'first setup-2 source MRR mm3/min'
+        if mrr <= 0:
+            feed = float(first_release.get('feed_mm_min') or 0.)
+            ap = float(first_release.get('ap_mm') or 0.)
+            ae = float(first_release.get('ae_mm') or 0.)
+            mrr = feed*ap*ae
+            mrr_basis = 'assumed full-engagement feed × axial depth × radial width, mm3/min'
+        payload['workholding']['extra_minutes_estimate'] = (base_volume/mrr if mrr > 0 else None)
+        payload['workholding']['estimate_basis'] = (mrr_basis if mrr > 0
+                                                   else 'unavailable; no source MRR')
+        payload['workholding']['base_removed_in_setup_2_mm3'] = float(np.count_nonzero(
+            base_deferred & (removed != RETAINED))*pitch**3)
+        if payload['workholding']['base_removed_in_setup_2_mm3']+1e-8 < base_volume:
+            payload['workholding']['status'] = 'no_safe_grip_or_base_removal_incomplete'
+            payload['limits'].append('Assumed base is not fully removed by selected setup-2 cutter sweep; safe grip is unverified.')
     # Check source-linked non-cutting assembly cylinders at timed full-path
     # poses and interpolated lead-ins/links. The helper reports time-budget and
     # missing-catalogue coverage explicitly instead of inferring dimensions.
@@ -801,10 +1133,16 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                     cut = np.zeros(len(chosen), bool)
                     for layer_index, (radius, offset) in enumerate(spec['layers']):
                         if spec['step_down']:
-                            level_index = max(0, int(math.ceil(
-                                (grid.top-(axial_level-offset))/spec['step_down']-1e-8)))
-                            height = grid.top-level_index*spec['step_down']
-                            active = spec['tip'] <= height+grid.pitch*.5
+                            if spec['rough_levels'] is not None:
+                                candidate = [v for v in spec['rough_levels']
+                                             if v <= axial_level-offset+1e-8]
+                                active = (spec['tip'] <= candidate[0]+grid.pitch*.5
+                                          if candidate else np.zeros_like(spec['tip'], bool))
+                            else:
+                                level_index = max(0, int(math.ceil(
+                                    (grid.top-(axial_level-offset))/spec['step_down']-1e-8)))
+                                height = grid.top-level_index*spec['step_down']
+                                active = spec['tip'] <= height+grid.pitch*.5
                         else:
                             active = spec['tip']+offset <= axial_level+1e-8
                         key = (int(level), layer_index)
@@ -863,7 +1201,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                                           'Undeclared fixtures and link interpolation remain unverified.')
     payload['stock'] = {'origin_mm': origin.tolist(), 'shape': shape.tolist(),
                         'pitch_mm': pitch, 'stock_shape': 'round' if is_round else 'box',
-                        'time_quantum_ticks': TIME_QUANTUM_TICKS,
+                        'time_quantum_ticks': 1,
                         'encoding': 'zlib+uint16le', 'removed_at_base64': _encoded(removed),
                         'valid': bool(np.any(removed != RETAINED)), 'reason': None}
     payload['resolution_mm'] = pitch

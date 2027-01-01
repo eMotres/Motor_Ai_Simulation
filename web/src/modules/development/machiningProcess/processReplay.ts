@@ -1,5 +1,24 @@
 export type ReplayPath = { path: ReadonlyArray<unknown> };
 
+/** Invert the producer's motion-time LUT without changing the removal clock. */
+export function rawFractionForTimedMotion(clock:ReadonlyArray<readonly [number,number]>|undefined, timedFraction:number):number {
+  const timed=Math.max(0,Math.min(1,timedFraction));
+  if(!clock||clock.length<2||clock.length>1024||clock[0][0]!==0||clock[0][1]!==0||clock[clock.length-1][0]!==1||clock[clock.length-1][1]!==1)return timed;
+  for(let i=1;i<clock.length;i++){
+    const [raw0,time0]=clock[i-1],[raw1,time1]=clock[i];
+    if(![raw0,time0,raw1,time1].every(Number.isFinite)||raw1<=raw0||time1<=time0||raw1>1||time1>1)return timed;
+  }
+  for(let i=1;i<clock.length;i++){const [raw0,time0]=clock[i-1],[raw1,time1]=clock[i];if(timed<=time1)return raw0+(raw1-raw0)*(timed-time0)/(time1-time0);}
+  return 1;
+}
+
+/** A removal tick is the end of its bin: the pose has visited every rank in that bin. */
+export function rawPoseTickForTimedRemoval(clock:ReadonlyArray<readonly [number,number]>|undefined,start:number,end:number,cutoff:number):number {
+  if(![start,end,cutoff].every(Number.isFinite)||end<=start)return cutoff+1;
+  const timedFraction=Math.max(0,Math.min(1,(cutoff+1-start)/(end-start)));
+  return start+rawFractionForTimedMotion(clock,timedFraction)*(end-start);
+}
+
 /** A known stock/part witness takes priority over an assumed fixture warning. */
 export function componentContactColor(contacts:ReadonlyArray<{operation_id:string;component:string;against?:string;place?:string}>, operationId:string, component:string):string|undefined {
   const hits=contacts.filter(hit=>hit.operation_id===operationId&&hit.component.toLowerCase().includes(component.toLowerCase()));
@@ -11,6 +30,7 @@ export function componentContactColor(contacts:ReadonlyArray<{operation_id:strin
 export type FullPathSpec = {
   regeneration?: { stage?: string; start_tick?: number; end_tick?: number };
   step_down_mm?: number|null; level_count?: number; order_span?: number;
+  rough_level_heights_mm?:number[];
   safe_link_height_mm?: number; primary_rows?: number[]; cleanup_rows?: number[];
   tip_map?: { encoding?: string; data_base64?: string; shape?: number[]; frame3x3?: number[]|number[][]; frame?: number[]|number[][]; origin2?: number[]; origin_mm?: number[]; pitch_mm?: number; top_mm?: number; bottom_mm?: number };
 };
@@ -46,8 +66,9 @@ export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|un
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return undefined;
   const n=map.rows*map.cols, rough=spec.step_down_mm!=null || regen.stage==='rough';
   const levels=spec.level_count??1, orderSpan=spec.order_span??(rough?n:2*n);
+  const explicitLevels=spec.rough_level_heights_mm;
   if(!Number.isSafeInteger(levels)||levels<1||!Number.isSafeInteger(orderSpan)||orderSpan!==(rough?n:2*n)||
-     (rough&&(!Number.isFinite(spec.step_down_mm)||spec.step_down_mm!<=0)))return undefined;
+     (rough&&(!explicitLevels&&(!Number.isFinite(spec.step_down_mm)||spec.step_down_mm!<=0)||!!explicitLevels&&(explicitLevels.length!==levels||!explicitLevels.every(Number.isFinite)))))return undefined;
   const span=rough?levels*orderSpan:orderSpan;
   if(!Number.isSafeInteger(span)||span<1)return undefined;
   const rank=Math.max(0,Math.min(span-1,Math.floor((Math.max(start,Math.min(end,tick))-start)/(end-start)*span)));
@@ -55,7 +76,7 @@ export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|un
   if(visit.length!==map.rows||new Set(visit).size!==map.rows||visit.some(row=>!Number.isInteger(row)||row<0||row>=map.rows))return undefined;
   const visitIndex=Math.floor(cell/map.cols),row=visit[visitIndex],col=visitIndex%2?map.cols-1-cell%map.cols:cell%map.cols;
   const tip=map.values[row*map.cols+col];let active=Number.isFinite(tip),z=tip;
-  if(rough){const level=Math.floor(rank/n),levelZ=map.top-level*spec.step_down_mm!;active=active&&tip<=levelZ+map.pitch/2;z=levelZ;}
+  if(rough){const level=Math.floor(rank/n),levelZ=explicitLevels?.[level]??map.top-level*spec.step_down_mm!;active=active&&tip<=levelZ+map.pitch/2;z=levelZ;}
   else if(rank<n){let lo=Infinity,hi=-Infinity;const finiteTip=(r:number,c:number)=>{const v=map.values[r*map.cols+c];return Number.isFinite(v)?v:map.top+1000;};
     for(let y=Math.max(0,row-1);y<=Math.min(map.rows-1,row+1);y++)for(let x=Math.max(0,col-1);x<=Math.min(map.cols-1,col+1);x++){const v=finiteTip(y,x);lo=Math.min(lo,v);hi=Math.max(hi,v);}active=active&&hi-lo>map.pitch/2;
   }

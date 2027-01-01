@@ -255,14 +255,18 @@ def fixtures(part: dict, route: dict, setups: list[dict], box) -> list[dict]:
             # Two simple jaw envelopes along setup-local Y. Their overlap with
             # stock is intentional contact geometry for an assumed clamp.
             jaw_boxes = []
+            local_jaws = []
             for sign in (-1., 1.):
-                jaw_lo = np.array([lo[0], lo[1] if sign < 0 else hi[1] - jaw_width,
+                jaw_lo = np.array([lo[0], lo[1] if sign < 0 else hi[1]-jaw_width,
                                    lo[2] - jaw_height * .5])
-                jaw_hi = np.array([hi[0], lo[1] + jaw_width if sign < 0 else hi[1],
+                jaw_hi = np.array([hi[0], lo[1]+jaw_width if sign < 0 else hi[1],
                                    lo[2] + jaw_height * .5])
+                local_jaws.append([jaw_lo.tolist(), jaw_hi.tolist()])
                 jaw_boxes.append(_world_aabb(np.asarray([jaw_lo, jaw_hi]), frame))
             solid = {"fixtures": [{"kind": "box", "bbox_mm": box_row,
-                                   "shape_assumption": fixture_type} for box_row in jaw_boxes],
+                                   "local_bbox_mm": local_box,
+                                   "shape_assumption": fixture_type}
+                                  for local_box, box_row in zip(local_jaws, jaw_boxes)],
                      "meaning": "assumed jaw envelopes; fixture contact not verified"}
         output.append({"setup_id": setup_id, "type": fixture_type,
                        "assumed": True, "status": "assumed_clamp",

@@ -26,7 +26,7 @@ export interface MachiningModel {
   common_cutters?: CommonCutter[];
 }
 export interface MachiningPartRecord {
-  process?: { available?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
+  process?: { available?: boolean; pending?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
   machine_routes?: MachineRoute[];
   selected_machine_route?: string;
   setup_notes?: Array<{reason:string;direction?:number[]}>;
@@ -222,10 +222,10 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     return () => { window.removeEventListener('focus', update); document.removeEventListener('visibilitychange', update); };
   }, [projectId]);
   useEffect(() => {
-    if (!model || !['waiting', 'running'].includes(model.state)) return;
+    if (!model || (!['waiting', 'running'].includes(model.state) && !visibleRecord?.process?.pending)) return;
     const timer = window.setInterval(() => void refresh(), 15000);
     return () => window.clearInterval(timer);
-  }, [projectId, model?.model_id, model?.state]);
+  }, [projectId, model?.model_id, model?.state, visibleRecord?.process?.pending]);
   useEffect(() => {
     if (chosen.model && chosen.part) writeView(memory(projectId), chosen);
   }, [projectId, chosen.model, chosen.part]);

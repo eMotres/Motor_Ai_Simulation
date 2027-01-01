@@ -337,7 +337,9 @@
     "processStock": "Stock",
     "processClamp": "Clamp",
     "processComparisonFailure": "Replay and checker disagree; inspect the volume and target-cell checks.",
-    "processRapidContact": "A rapid-move tip sample intersects stock remaining at this route time."
+    "processRapidContact": "A rapid-move tip sample intersects stock remaining at this route time.",
+    "processNotCompared": "Replay and checker have not been compared.",
+    "latheAssumptions": "Assumed chuck at the end opposite cutting; grip and clearance are not verified. External holder: 12 × 12 × 50 mm. Internal boring bar: Ø6 × 45 mm. Insert dimensions: selected catalogue, ISO 1832 shape."
   },
   "embed": {
     "documents": "Documents",

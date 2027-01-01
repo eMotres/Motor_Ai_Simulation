@@ -192,6 +192,17 @@ def _tool(operation: dict, part: dict, catalogue: dict) -> dict:
                          "axial_extent_mm": None, "display_truncated": True,
                          "note": machine.get("source"), "assumed": bool(machine.get("assumed", True))},
     }
+    if record.get('kind') in {'turning_insert', 'boring_bar', 'thread_turning', 'grooving'}:
+        import re
+        note = record.get('dimension_note') or ''
+        def noted(label):
+            match = re.search(label + r"\s+([0-9.]+)\s*mm", note, re.I)
+            return float(match.group(1)) if match else None
+        assembly['insert'] = {'code': record.get('article'), 'source_url': record.get('source_url'),
+                              'standard': 'ISO 1832 shape designation; dimensions from selected catalogue',
+                              'dimensions_mm': {'inscribed_circle_mm': record.get('inscribed_circle_mm') or noted('inscribed circle'),
+                                                'thickness_mm': record.get('thickness_mm') or noted('thickness'),
+                                                'nose_radius_mm': record.get('corner_radius_mm')}}
     return {"catalogue_id": ident, "name": name, "dimensions_mm": fields,
             "free_length_source": free_length_source, "free_length_assumed": free_length_assumed,
             "assembly": assembly, "missing_dimensions": sorted(set(missing))}

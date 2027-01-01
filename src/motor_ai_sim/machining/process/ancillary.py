@@ -451,35 +451,8 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
     axial_vertices = relative @ axis
     axial_min = float(axial_vertices.min())
     axial_max = float(axial_vertices.max())
-    first = math.floor(axial_min / pitch)
-    last = math.floor(axial_max / pitch)
-    # Compute the maximum radius over each complete axial bin, not merely a
-    # cross-section at its centre. Clipping each triangle to the bin slab and
-    # checking the clipped polygon vertices catches narrow ridges between the
-    # displayed sample planes.
-    bin_centres = []
-    bin_maxima = []
-    edge_pairs = ((0, 1), (1, 2), (2, 0))
-    for axial_bin in range(first, last + 1):
-        slab_low, slab_high = axial_bin * pitch, (axial_bin + 1) * pitch
-        candidates = []
-        for triangle, levels in zip(relative, axial_vertices):
-            candidates.extend(triangle[(levels >= slab_low - 1e-10) &
-                                       (levels <= slab_high + 1e-10)])
-            for a, b in edge_pairs:
-                z0, z1 = float(levels[a]), float(levels[b])
-                if abs(z1 - z0) <= 1e-12:
-                    continue
-                for boundary in (slab_low, slab_high):
-                    if min(z0, z1) - 1e-10 <= boundary <= max(z0, z1) + 1e-10:
-                        fraction = min(1., max(0., (boundary - z0) / (z1 - z0)))
-                        candidates.append(triangle[a] + fraction * (triangle[b] - triangle[a]))
-        if not candidates:
-            continue
-        section = np.asarray(candidates, dtype=float)
-        radial = section - (section @ axis)[:, None] * axis
-        bin_centres.append((axial_bin + .5) * pitch)
-        bin_maxima.append(float(np.linalg.norm(radial, axis=1).max(initial=0.)))
+    from .turning import slab_profile
+    bin_centres, bin_maxima = slab_profile(relative, axial_vertices, axis, pitch)
     if not bin_centres:
         return {"path": [], "tool_provenance": provenance, "tool_missing": tool_missing,
                 "missing_reason": "Exact target mesh has no axial profile intersections."}
@@ -493,6 +466,7 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
     interior = (bin_centres > axial_min + 1e-10) & (bin_centres < axial_max - 1e-10)
     unique = np.r_[axial_min, bin_centres[interior], axial_max]
     profile = np.r_[bin_maxima[0], profile[interior], bin_maxima[-1]]
+    external_unique, external_profile = unique.copy(), profile.copy()
     allowance = source.get("allowance_mm")
     if allowance is None:
         allowance = (source.get("basis") or {}).get("allowance_mm", 0.)
@@ -518,6 +492,10 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
         except (KeyError, TypeError, ValueError):
             return {"path": [], "tool_provenance": provenance, "tool_missing": tool_missing,
                     "missing_reason": "Internal turning bore profile is malformed."}
+        bore_seed = source.get("prebore_radius_mm") or (source.get("basis") or {}).get("prebore_radius_mm")
+        if bore_seed is None or float(bore_seed) <= 0:
+            return {"path": [], "tool_provenance": provenance, "tool_missing": tool_missing,
+                    "missing_reason": "Internal turning requires a source-linked pre-bore radius for boring-bar entry."}
         unique = internal_axial
         profile = internal_radius
         allowance = -abs(allowance)
@@ -529,22 +507,131 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
     radial_seed = np.array([1., 0., 0.]) if abs(axis[0]) < .85 else np.array([0., 1., 0.])
     radial_dir = _unit(radial_seed - np.dot(radial_seed, axis) * axis)
     path = []
-    for axial_position, radius in zip(unique, profile):
-        point = origin + axis * axial_position + radial_dir * (max(0., float(radius) + signed_allowance))
-        path.append({"x": float(point[0]), "y": float(point[1]), "z": float(point[2]),
-                     "kind": "cut", "axial_mm": axial_position,
-                     "target_radius_mm": float(radius), "allowance_mm": signed_allowance})
+    # Turning is performed from the free end toward the chuck.  A two-setup
+    # route leaves the grip interval untouched in each setup; the second setup
+    # is the same profile traversed in the opposite direction after flipping.
+    setup_id = str(op.get("setup") or source.get("setup") or "").upper()
+    diameter = float(stock.get("diameter_mm") or 0.)
+    # Keep explicit chuck data from the original part when stock_geometry has
+    # normalized a selected variant and dropped unrelated planning fields.
+    original_stock = part.get("stock") or {}
+    grip = stock.get("grip_length_mm", original_stock.get("grip_length_mm"))
+    if grip is None:
+        grip = stock.get("chuck_length_mm", original_stock.get("chuck_length_mm"))
+    if grip is None:
+        grip = max(10., diameter)
+    length = axial_max - axial_min
+    replay_pitch = float(source.get("replay_pitch_mm") or pitch)
+    jaw_guard = replay_pitch*.5*float(np.abs(axis).sum())
+    grip = min(max(0., float(grip)), max(0., length/2.-jaw_guard))
+    if grip <= 0:
+        return {"path": [], "missing_reason": "No axial length remains for a two-chucking split."}
+    split = axial_min + grip
+    if setup_id == "T1":
+        lo, hi, reverse = split+jaw_guard, axial_max, True
+        held_lo, held_hi = axial_min, split
+    elif setup_id == "T2":
+        lo, hi, reverse = axial_min, split+jaw_guard, False
+        held_lo, held_hi = axial_max - grip, axial_max
+    else:
+        lo, hi, reverse = axial_min, axial_max, True
+        held_lo, held_hi = axial_min, axial_min
+    if internal:
+        lo = max(lo, float(np.min(unique)))
+        hi = min(hi, float(np.max(unique)))
+        if lo >= hi:
+            return {"path": [], "tool_provenance": provenance, "tool_missing": tool_missing,
+                    "missing_reason": "Bore interval does not intersect this setup's exposed axial side."}
+    order = np.argsort(unique)
+    ordered_axial, ordered_radius = np.asarray(unique)[order], np.asarray(profile)[order]
+    selected = [(float(lo), float(np.interp(lo, ordered_axial, ordered_radius)))]
+    selected += [(float(a), float(r)) for a, r in zip(ordered_axial, ordered_radius) if lo < a < hi]
+    selected.append((float(hi), float(np.interp(hi, ordered_axial, ordered_radius))))
+    # The second chuck grips an already turned cylindrical band, preferably
+    # the longest suitable band in the completed T1 side.
+    held_radius = None
+    if setup_id == "T2":
+        bands = []
+        band_start = None
+        band_end = None
+        band_radius = None
+        grip_axial, grip_radius = (external_unique, external_profile) if internal else (ordered_axial, ordered_radius)
+        for (a, r), (b, s) in zip(zip(grip_axial, grip_radius), zip(grip_axial[1:], grip_radius[1:])):
+            flat = b > a and a >= split+2*jaw_guard-1e-9 and abs(s-r) < max(.02, pitch*.1)
+            if flat and band_end is not None and abs(a-band_end) < 1e-9 and abs(r-band_radius) < max(.02, pitch*.1):
+                band_end = b
+            else:
+                if band_start is not None:
+                    bands.append((float(band_end-band_start), float(band_start), float(band_end), float(band_radius)))
+                band_start, band_end, band_radius = (a, b, r) if flat else (None, None, None)
+        if band_start is not None:
+            bands.append((float(band_end-band_start), float(band_start), float(band_end), float(band_radius)))
+        if bands:
+            _, a, b, held_radius = max(bands)
+            held_lo, held_hi = a, min(b, a+grip)
+        else:
+            return {"path": [], "missing_reason": "No finished cylindrical band is available for T2 chucking."}
+    elif setup_id == "T1":
+        held_radius = diameter / 2.
+    if len(selected) >= 2:
+        selected.sort(key=lambda row: row[0], reverse=reverse)
+        path = []
+        basis = source.get("basis") or {}
+        ap_source = op.get("ap_mm") or source.get("ap_mm") or basis.get("ap_mm")
+        try:
+            ap = float(ap_source)
+        except (TypeError, ValueError):
+            ap = 0.
+        stage_finish = str(op.get("stage") or source.get("stage") or source.get("type", "")).endswith("finish")
+        if (not math.isfinite(ap) or ap <= 0) and not stage_finish:
+            return {"path": [], "missing_reason": "Selected turning operation has no positive radial depth ap."}
+        selected.sort(key=lambda row: row[0], reverse=reverse)
+        stock_radius = diameter / 2.
+        if internal:
+            bore_start = float(source.get("prebore_radius_mm") or basis.get("prebore_radius_mm") or 0.)
+            depth = max(0., max(r for _, r in selected)-abs(signed_allowance)-bore_start)
+        else:
+            depth = max(0., stock_radius-min(r for _, r in selected)-signed_allowance)
+        rough_count = int(math.ceil(depth/ap - 1e-10)) if not stage_finish else 0
+        passes = rough_count + (1 if stage_finish else 0)
+        for pass_index in range(passes):
+            final = pass_index == passes - 1 and stage_finish
+            for axial_position, radius in selected:
+                if internal:
+                    cutting_radius = min(max(bore_start, radius-abs(signed_allowance)), bore_start+(pass_index+1)*ap) if not final else radius
+                else:
+                    cutting_radius = max(radius+signed_allowance, stock_radius-(pass_index+1)*ap) if not final else radius
+                point = origin + axis * axial_position + radial_dir * max(0., cutting_radius)
+                path.append({"x": float(point[0]), "y": float(point[1]), "z": float(point[2]),
+                             "kind": "cut", "axial_mm": axial_position,
+                             "target_radius_mm": float(cutting_radius), "finished_radius_mm": float(radius),
+                             "allowance_mm": signed_allowance,
+                             "pass_index": pass_index, "pass_kind": "finish" if final else "rough"})
+            if pass_index < passes-1:
+                end = path[-1]
+                clearance = max(stock_radius, max(r for _, r in selected))+max(ap, 1.)
+                if internal:
+                    clearance = max(0., bore_start-ap)
+                for kind, axial_position in (("retract", end["axial_mm"]), ("rapid", selected[0][0])):
+                    point = origin + axis*axial_position + radial_dir*clearance
+                    path.append({"x": float(point[0]), "y": float(point[1]), "z": float(point[2]),
+                                 "kind": kind, "axial_mm": axial_position, "pass_index": pass_index})
     return {"path": path, "tool_provenance": provenance, "tool_missing": tool_missing,
             "missing_reason": reason if tool_missing else None,
             "clearance_claim": "unverified_missing_tool_geometry" if tool_missing else "assembly_clearance_not_evaluated",
             "profile_pitch_mm": pitch,
             "profile_axial_interval_mm": profile_axial_interval,
-            "profile_source": profile_source,
+            "profile_source": profile_source, "internal": internal,
             "axis": axis.tolist(), "axis_source": (
                 "checker turning axis" if turning.get("axis") is not None else
                 "source operation side_up" if source.get("side_up") is not None else
                 "source round-stock axis"),
-            "axis_origin_mm": origin.tolist(),
+            "axis_origin_mm": origin.tolist(), "feed_direction": "free_end_to_chuck",
+            "grip_length_mm": held_hi-held_lo, "grip_axial_interval_mm": [held_lo, held_hi],
+            "held_radius_mm": held_radius, "cut_axial_interval_mm": [lo, hi],
+            "jaw_clearance_axial_mm": jaw_guard, "split_axial_mm": split,
+            "turned_interval_mm": [lo, hi], "pass_depth_mm": ap if len(path) else None,
+            "passes": passes, "pass_count": passes,
             "axis_origin_source": (
                 "checker turning axis origin" if turning.get("axis_origin_mm") is not None else
                 "source operation axis origin" if source.get("axis_origin_mm") is not None else

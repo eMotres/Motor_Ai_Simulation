@@ -337,7 +337,9 @@
     "processStock": "毛坯",
     "processClamp": "夹具",
     "processComparisonFailure": "回放与检查结果不一致；请查看体积和目标单元检查。",
-    "processRapidContact": "快速移动的刀尖采样点与此时剩余的毛坯相交。"
+    "processRapidContact": "快速移动的刀尖采样点与此时剩余的毛坯相交。",
+    "processNotCompared": "尚未比较加工回放与检查结果。",
+    "latheAssumptions": "假定卡盘夹持在切削端的另一端；尚未验证夹持和间隙。外圆刀杆：12 × 12 × 50 mm；内孔镗杆：Ø6 × 45 mm。刀片尺寸来自所选目录，形状按 ISO 1832。"
   },
   "embed": {
     "documents": "文件",

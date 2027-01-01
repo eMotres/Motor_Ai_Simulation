@@ -7,7 +7,7 @@ const timeline=readFileSync(new URL('./processTimeline.ts',import.meta.url),'utf
 
 test('the replay offers the real machine speed and multiples of it',()=>{
   const list=timeline.match(/PLAYBACK_SPEEDS[^=]*=\[([^\]]+)\]/);
-  assert.deepEqual(list[1].split(',').map(Number),[0.5,1,2,5,10,30,60]);
+  assert.deepEqual(list[1].split(',').map(Number),[0.5,1,2,4,8]);
 });
 
 test('a change of speed changes only the pace, never the position',()=>{

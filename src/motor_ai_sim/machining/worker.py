@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+from .material_groups import has_group
 from .parts import normalize, part_id, propose
 from .catalogue import snapshot as tool_snapshot, digest as tool_digest
 from .storage import atomic_json, read_json
@@ -437,6 +438,17 @@ def process_model(model: Path, files: Path, out: Path,
                     summary["material"] = ""
                     summary["material_assumed"] = "aluminium"
                 memory_bytes = 0
+                if not has_group(component["material"]):
+                    # No cutting data for this material: a statement about this part,
+                    # not a failed check of the model. Nothing is guessed.
+                    reason = "unsupported material " + component["material"]
+                    summary.update({"state": "failed", "unsupported_material": True, "issue_count": 0,
+                                    "verdict": "could not be checked: " + reason, "error": reason,
+                                    "calculation_seconds": 0.0, "memory_bytes": 0})
+                    atomic_json(part_dir / "state.json", summary)
+                    atomic_json(part_dir / "summary.json", summary)
+                    result["parts"].append(summary)
+                    continue
                 try:
                     if component.get("solids") != 1:
                         raise ValueError("design component contains multiple distinct solids")
@@ -483,7 +495,7 @@ def process_model(model: Path, files: Path, out: Path,
             if not selected:
                 result["state"] = "no_parts"
                 result["error"] = "No machined components are selected"
-            elif any(part["state"] != "ready" for part in result["parts"]):
+            elif any(part["state"] != "ready" and not part.get("unsupported_material") for part in result["parts"]):
                 result["state"] = "failed"
                 result["error"] = "One or more parts could not be checked"
             # Compare against the accepted snapshot.  parts.json and rates.json may

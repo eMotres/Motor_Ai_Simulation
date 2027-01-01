@@ -137,9 +137,16 @@ if [ $WANT_API = 1 ]; then
   $BG switch || { echo "ABORT: switch failed - the live colour is unchanged"; $BG stop-idle >/dev/null 2>&1; restore_tree; exit 6; }
   . "$RUN/state.env"
   # post-switch checks through the public edge; any failure = back to the old colour (still running, so instant)
-  ok=0
-  for i in $(seq 1 12); do s=$("$CURL" -s https://aerostator.com/api/health) && echo "$s" | grep -q healthy && { ok=1; break; }; nap 5; done
-  if [ $ok = 0 ] || [ "$("$CURL" -s https://aerostator.com/api/health | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("instance",""))' 2>/dev/null)" != "$ACTIVE" ]; then
+  # Both are asked in one loop: right after the reload a connection kept open may still be answered by the old colour once.
+  ok=0; live=""
+  for i in $(seq 1 12); do
+    s=$("$CURL" -s https://aerostator.com/api/health) && echo "$s" | grep -q healthy \
+      && live=$(echo "$s" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("instance",""))' 2>/dev/null) \
+      && [ "$live" = "$ACTIVE" ] && { ok=1; break; }
+    nap 5
+  done
+  if [ $ok = 0 ]; then
+    echo "the public address answers from '${live:-nothing}', expected '$ACTIVE'"
     "$DOCKER" logs --tail 15 "$(ctr_api)" 2>&1
     $BG rollback; echo "ROLLBACK of the API colour done"; restore_tree; exit 6
   fi

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { desktopAddress, offersDesktop } from '../desktopLink.ts';
+import { desktopAddress, desktopTarget, offersDesktop } from '../desktopLink.ts';
 
 const ID = 'prj-0123456789abcdef', WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
 
@@ -18,9 +18,11 @@ test('offered to editors on Windows, for a model that is one file', () => {
   }
 });
 
-test('the link leaves through the top window: the frame of the chat may show only this site', () => {
+test('in the frame of the chat the link opens a window of its own: its frame-src stops a program in the frame and in the top window', () => {
   const page = readFileSync(new URL('../../../components/model3d/ProjectCadModels.tsx', import.meta.url), 'utf8');
   const at = page.indexOf('data-testid="cad-desktop"');
   assert.ok(at > 0);
-  assert.match(page.slice(at - 500, at), /target="_top"/);
+  assert.match(page.slice(at - 500, at), /target=\{desktopTarget\(isFramed\(\)\)\}/);
+  assert.equal(desktopTarget(true), '_blank');
+  assert.equal(desktopTarget(false), '_top');
 });

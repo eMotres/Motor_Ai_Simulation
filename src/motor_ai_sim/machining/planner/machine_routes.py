@@ -175,6 +175,7 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                 if op['included'] and op['type'] in ('turning','boring','od_grooving','id_grooving','thread_turning'):
                     ops.append(converted(op,'lathe'))
         forbidden=turned|thread_faces|set((data.get('gear_scope') or {}).get('face_ids',[]))
+        forbidden |= {f for mark in data.get('engravings',[]) for f in mark['faces']}
         eligible=~np.isin(faces,list(forbidden))
         local={key:mask&eligible for key,mask in maps.items()}
         drilling=check.get('selected_drilling',[])
@@ -198,6 +199,7 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
         union={ti:np.logical_or.reduce([mask for (si,t),mask in local.items() if t==ti]) for ti in {t for si,t in local}}
         union={ti:mask for ti,mask in union.items() if mask.any()}
         volume=float(variant['estimate'].get('milling_removed_volume_mm3',0))
+        volume=max(0.,volume-sum(m['cap_area_mm2']*m['depth_mm'] for m in data.get('engravings',[]) if not m['raised']))
         joint={**{ti:_bits(mask&~forced) for ti,mask in union.items()},**{key:_bits(mask&~forced) for key,mask in drill_masks.items()}}
         joint={key:mask for key,mask in joint.items() if mask}
         bases={ti:mill_time(0,0,tools[ti]['diameter'],rates,tools[ti]) for ti in union}
@@ -369,6 +371,8 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                     diameter_mm=diameter,required_reach_mm=requirement['reach_mm'],needed_stickout_mm=None,collet_size=machine['collet_size'],
                     cutting_min=basis['rough_min']+basis['finish_min'],assumed=True,
                     rpm=basis['rpm'],feed_mm_min=basis['feed_mm_min'],ap_mm=basis['ap_mm'],ae_mm=basis['ae_mm']))
+        from ..checker.engraving import engraving_operations
+        ops += engraving_operations(data.get('engravings',[]),rates)
         # Missing ordinary drill/tap matches remain explicitly named requirements.
         ops=merge_operations(ops);totals=machine_totals(ops,machine,tool_cost)
         unknown_tools=totals['missing_tool_count']

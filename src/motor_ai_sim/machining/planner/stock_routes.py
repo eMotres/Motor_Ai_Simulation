@@ -246,7 +246,9 @@ def make_route(data,check,model,tri,rates):
         add('preparation','Prepare program, tools and first-part sheet',rates['preparation_min'],note='Full preparation charged once to this one part; no batches.')
         turn_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in turned and f['face'] not in groove_faces)
         if round_stock:
-            machine=rates.get('machine',{});kc=2100 if 'steel' in rates['material'].lower() else 800
+            from ..catalogue import material_group
+            machine=rates.get('machine',{});group=material_group(rates['material'])
+            kc=machine.get('specific_cutting_force_N_mm2',{}).get(group,2100 if group=='steel' else 800)
             power_mrr=machine.get('spindle_power_kw',2.2)*60e6*machine.get('efficiency',.8)/kc
             finish_rate=min(rates['turning']['finish_area_mm2_min'],math.pi*stock['diameter_mm']/2*rates['turning']['rpm_cap']*rates['turning']['finish_feed_mm_rev'])
             turning=stock['turning_removed_volume_mm3']/min(rates['turning']['rough_mrr_mm3_min'],power_mrr)+stock['boring_removed_volume_mm3']/min(rates['turning']['bore_mrr_mm3_min'],power_mrr)+turn_area/finish_rate
@@ -567,6 +569,12 @@ def make_route(data,check,model,tri,rates):
                         if basis['needs_slim_nut']:
                             operation['note']='needs the slim nut D28; matching slim chuck assembly required'
             tool_ids={o['tool'] for o in ops if o['included'] and o.get('tool')}
+        from ..checker.engraving import engraving_operations
+        for engraving in engraving_operations(data.get('engravings',[]),rates):
+            row=add('engraving','Engraving',engraving['cutting_min'],'machine',engraving['setup'],engraving['tool'],
+                    depth=engraving['depth_mm'],basis=engraving,
+                    note='Assumed engraving feed and passes; confirm the engraving cutter or laser process.')
+            row['side_up']=engraving['side_up']
         tooth_area=sum(f['area_mm2'] for f in model['faces'] if f['face'] in tooth_faces)
         add('deburring','Deburr and clean',rates['deburr']['fixed_min']+max(0,model['area_mm2']-tooth_area)/1000*rates['deburr']['min_per_1000_mm2'])
         masks=[{'face':f['face'],'reason':'Confirm fitted-bore mask from drawing'} for f in model['faces'] if f['type']=='Cylinder' and f.get('internal')][:3]

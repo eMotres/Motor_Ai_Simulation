@@ -1,6 +1,7 @@
 {
   "schema_version": "machining.rates/3",
   "source": "assumed",
+  "engraving": {"feed_mm_min": 300, "depth_per_pass_mm": 0.1, "source": "Assumed marking budget; confirm equipment, material and passes"},
   "material": "6061 aluminium",
   "material_profiles": {
     "aluminium": {"density_kg_mm3": 2.7e-06, "material_EUR_kg": 8.0},

@@ -253,18 +253,8 @@ def build_part(source,out,rates_path):
             i.get('severity') in ('refuse','blocked','owner_restriction') for i in c['issues']):
         n=sum(bool(i.get('process_review')) for i in c['issues'])
         c['verdict']=f'Gear-cutting process review: {n} places'
-    for row in c['strategy']:
-        tool=next(x for x in c.get('process_tools',c['input']['cutters']) if x['name']==row['cutter'])
-        candidate_diameters=[x['diameter'] for x in c.get('process_tools',c['input']['cutters']) if x.get('kind','endmill')=='endmill']
-        corners=[r for r in c.get('inner_radii',[]) if r.get('face') in row['faces'] and r.get('radius_mm',99)<2
-                 and tool['diameter']<=2*r['radius_mm']+1e-6
-                 and not any(tool['diameter']<d<=2*r['radius_mm']+1e-6 for d in candidate_diameters)]
-        row['small_cutter']=bool(tool['diameter']<4 and tool.get('kind','endmill')=='endmill' and corners and not set(row['faces']).issubset(turned))
-        if row['small_cutter']:
-            corner=corners[0]
-            row['small_cutter_feature']=f"Milled inner corner R{corner['radius_mm']:g} on face {corner['face']}"
-            row['small_cutter_point_mm']=corner['point_mm']
-            row['small_cutter_locations']=[{'face':r['face'],'radius_mm':r['radius_mm'],'point_mm':r['point_mm']} for r in corners]
+    from ..small_tools import annotate_small_regions
+    annotate_small_regions(c,m,turned)
     # These are process-knowledge gaps, not physical places.  Keep the raw
     # checker file intact and classify the planner's final issue list before
     # producing either the scene colours or the customer verdict.
@@ -319,13 +309,16 @@ def build_part(source,out,rates_path):
         req=issue.get('tool_requirement')
         if not req:continue
         key=req['diameter_mm']
-        if key not in requirements:requirements[key]=dict(req)
+        if key not in requirements:requirements[key]=dict(req,locations=[])
         else:
             row=requirements[key];row['reach_mm']=max(row['reach_mm'],req['reach_mm'])
             row['area_mm2']+=req.get('area_mm2',0);row['volume_mm3']+=req.get('volume_mm3',0)
             row['faces']=sorted(set(row['faces'])|set(req['faces']))
+        requirements[key]['locations'].append({'kind':'recess','point_mm':issue.get('point_mm'),'faces':req.get('faces',[])})
     p['tool_requirements']=list(requirements.values())
     for req in p['tool_requirements']:req['text']=f"not in the catalogue: D{req['diameter_mm']:g}, reach {req['reach_mm']:g} mm"
+    p['engravings']=c.get('engravings',[])
+    p['engraving_evidence']=c.get('engraving_evidence',[])
     p['not_checked']=not_checked
     p['not_counted']=[]
     if c.get('gear_scope'):

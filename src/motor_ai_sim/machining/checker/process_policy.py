@@ -94,8 +94,15 @@ def apply_process_policy(result,model,triangles,face_ids,samples,setups=None):
     drilled={d['face']:d for d in selected}
     residual_points=setups[0].get('residual_points',np.empty((0,3))) if setups else np.empty((0,3))
     complete=result.get('remaining_material',{}).get('samples',0)==len(residual_points)
+    from .engraving import engraving_issue
+    result['engravings']=model.get('engravings',[])
+    result['engraving_evidence']=[]
+    marking_faces={f for mark in result['engravings'] for f in mark['faces']}
+    marked=np.isin(fs,list(marking_faces));chosen[marked]=-1;owner[marked]=-1
     for issue in result['issues']:
         x=dict(issue)
+        if result['engravings'] and engraving_issue(x,result['engravings'],residual_points,triangles,face_ids,complete):
+            result['engraving_evidence'].append(dict(x,process='engraving'));continue
         point=np.array(x['point_mm'])
         if x.get('length_mm',1)<.05:
             noise.append(dict(x,reason='Edge fragment shorter than 0.05 mm'));continue

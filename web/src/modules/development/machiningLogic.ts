@@ -148,3 +148,14 @@ export function machiningReasonKey(raw?: string, state?: string): string {
   if (value.includes('model source') || value.includes('step is not available')) return 'reasonSource';
   return 'unknownReason';
 }
+
+
+export type SmallCutterExplanation = { diameter_mm: number; kind: string; radius_mm?: number | null; z_mm: number; count: number };
+export function smallCutterLines(rows: SmallCutterExplanation[], t: (key:string, vars?:Record<string,unknown>)=>string): string[] {
+  return rows.map(row => t('machining.smallCutterPlace', {
+    diameter:row.diameter_mm, count:row.count,
+    place:t(`machining.smallPlace_${['bore','half_round_notch','inner_corner'].includes(row.kind)?row.kind:'recess'}${row.count===1?'_one':''}`),
+    radius:row.radius_mm == null ? '' : `R${Number(row.radius_mm.toFixed(3))}, `,
+    z:Number(row.z_mm.toFixed(3)),
+  }));
+}

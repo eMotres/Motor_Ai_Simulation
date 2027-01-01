@@ -10,10 +10,10 @@ import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { openingCadModel } from '../../../components/model3d/cadViewState';
 import { machiningText } from '../machiningText';
-import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, sceneLegendItems, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
+import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
 export interface MachiningPartSummary {
-  id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
+  id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_known?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
 }
 export interface MachiningModel {
   model_id: string; title: string; version: number; state: string; parts: MachiningPartSummary[];
@@ -25,6 +25,7 @@ export interface MachiningPartRecord {
   resolution?: { reach_grid_mm: number };
   tool_notes?: Array<{code:string;diameter_mm:number;face:number;tip_extension_mm?:number;failures?:Array<{reason:string;tool:string;setup:string;needed_mm?:number;available_mm?:number;nut_diameter_mm?:number;shank_mm?:number;face?:number;point_angle_deg?:number;tip_extension_mm?:number}>}>;
   id?: string; name?: string; verdict?: string;
+  small_cutter_explanations?: import('../machiningLogic').SmallCutterExplanation[];
   selected_stock_variant?: string; stock?: { axis?: number[] };
   estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
   route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; depth_mm?:number|null; tool?: string; included?: boolean; required?: boolean; time_source?: string; basis?:{holes?:number; width_mm?:number; depth_mm?:number; needed_stickout_mm?:number; collet_size?:string; needs_slim_nut?:boolean;tool_to_be_chosen?:boolean}; regions?: string[]; minutes?: Interval | null }>;
@@ -269,7 +270,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere', p: .5 }}><Stack alignItems="flex-start" sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }} color={p.machined ? undefined : 'text.secondary'}>{plainName(p.name,p.id)}</Typography><Typography color={!p.machined || p.state === 'failed' ? 'text.secondary' : tone(p.verdict) === 'success' ? 'success.main' : tone(p.verdict) === 'warning' ? 'warning.main' : tone(p.verdict) === 'error' ? 'error.main' : 'text.secondary'} sx={{ whiteSpace: 'normal', lineHeight: 1.25 }}>{!p.machined ? t('machining.notChecked') : p.state === 'failed' ? t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) }) : verdict(p.verdict, p.issue_count ?? 0, t)}</Typography></Stack></Button>
         </Stack>)}
       </Stack>
-      {summary && !summary.material_given && <Chip size="small" sx={{ mt: 1 }} label={t('machining.materialNotGiven')} />}
+      {summary && (!summary.material_given || summary.material_known === false) && <Chip size="small" sx={{ mt: 1 }} label={t('machining.materialNotGiven')} />}
       {editable && summary && <TextField size="small" fullWidth label={t('machining.material')}
         defaultValue={summary.material ?? ''} key={`${model?.model_id}:${summary.id}:${summary.material}`} disabled={busy}
         onBlur={(e) => { if (e.target.value !== (summary.material ?? '')) void changeParts(summary.id, { material: e.target.value }); }} sx={{ mt: 1 }} />}
@@ -294,6 +295,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           <Chip color={tone(visibleRecord.verdict)} label={verdict(visibleRecord.verdict, visibleRecord.issues?.length ?? 0, t)} />
           {shownVersion !== model?.version && <Chip label={t('machining.resultVersion', { version: shownVersion })} />}
         </Stack>
+        {smallCutterLines(visibleRecord.small_cutter_explanations ?? [], t).map((line, index) => <Typography key={index}>{line}</Typography>)}
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
           <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:displayedRoute.unknown_tool_count?`${displayedRoute.totals.tool_count}+?`:displayedRoute.totals.tool_count}) : t('machining.noResult')}</Typography>
           {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}

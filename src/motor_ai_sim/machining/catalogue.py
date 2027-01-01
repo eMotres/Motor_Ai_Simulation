@@ -130,11 +130,7 @@ def validate(value):
     if forces and not machine.get('power_source'): raise ValueError('Cutting force source is required')
     return result
 
-def material_group(material):
-    text = str(material).lower()
-    if 'steel' in text: return 'steel'
-    if any(v in text for v in ('aluminium', 'aluminum', '6061', '6082', '7075')): return 'aluminium'
-    raise ValueError('No tool material group for ' + str(material))
+from .material_groups import material_group
 
 def active(catalogue, material):
     group = material_group(material)

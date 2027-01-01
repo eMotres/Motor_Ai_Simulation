@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ENGINE_VERSION = "machining-engine-5.0"
+ENGINE_VERSION = "machining-engine-5.1"
 
 
 def build_candidate(step, output, rates, config=None, name=None, design_features=None):
@@ -51,8 +51,8 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     rates_data = json.loads(Path(rates).read_text(encoding="utf-8")) if isinstance(rates, (str, Path)) else dict(rates)
     material = str(cfg.get("material", "6061"))
     profiles = rates_data.get("material_profiles", {})
-    family = ("steel" if "steel" in material.lower() else
-              "aluminium" if any(x in material.lower() for x in ("aluminium", "aluminum", "6061")) else None)
+    from .catalogue import material_group
+    family = material_group(material)
     if not family or family not in profiles:
         raise ValueError(f"No declared machining rate profile for material: {material}")
     rates_data.update(profiles[family])
@@ -88,6 +88,8 @@ def _plain_verdict(part: dict) -> None:
             region["small_cutter"] = False
     small = [r for r in part.get("regions", []) if r.get("small_cutter")]
     requirements=part.get("tool_requirements",[])
+    from .small_tools import small_cutter_explanations
+    part['small_cutter_explanations']=small_cutter_explanations(part)
     hard = [i for i in issues if i.get("severity") in {"refuse", "blocked", "owner_restriction"}]
     warnings = [i for i in issues if i not in hard and i.get("severity") not in {"info", "note"}]
     def places(rows):

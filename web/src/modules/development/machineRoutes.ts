@@ -1,7 +1,7 @@
 export type MachineOperation = {
   required_tool?:boolean;required_reach_mm?:number;
   id: string; sequence: number; type: string; operations?: string[]; title: string;
-  machine: 'lathe' | 'mill'; setup: string; side_up?: number[] | null; regions?: string[];
+  machine: 'lathe' | 'mill' | 'engraving'; setup: string; side_up?: number[] | null; regions?: string[];
   tool?: string | null; article?: string | null; source_url?: string | null; diameter_mm?: number | null;
   rpm?: number | null; feed_mm_min?: number | null; ap_mm?: number | null; ae_mm?: number | null;
   removed_mm3?: number | null; finished_area_mm2?: number | null; needed_stickout_mm?: number | null;

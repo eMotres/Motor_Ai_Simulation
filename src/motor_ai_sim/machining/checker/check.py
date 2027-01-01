@@ -301,7 +301,8 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
             issues.append({'kind':'unreached_surface','point_mm':f['point_mm'],'faces':[f['face']],
                            'area_mm2':f['unreached_area_mm2'],'evidence':'sampled surface; below-volume-threshold cases need review'})
     for i,issue in enumerate(issues):issue['id']=i+1
-    thin=thin_sections(model,triangles,axial_cache=axial_cache) if do_thin and material.lower() in ('aluminium','aluminum','al','6061','6082','7075') else []
+    from ..catalogue import material_group
+    thin=thin_sections(model,triangles,axial_cache=axial_cache) if do_thin and material_group(material)=='aluminium' else []
     axial_cache.clear()
     chosen=np.full(len(ps),-1,np.int16);owner=np.full(len(ps),-1,np.int16)
     for si in selected:
@@ -324,7 +325,8 @@ def analyse(model,triangles,face_ids,output,cutters=None,allowed=None,material='
             from ..planner.planning import mill_time
             rates=json.loads(Path(__file__).parents[1].joinpath('default_rates.json').read_text(encoding='utf-8'))
             if catalogue:rates['machine']=catalogue['machine']
-            if 'steel' in material.lower():rates.update(rates['material_profiles']['steel'])
+            from ..catalogue import material_group
+            rates.update(rates['material_profiles'][material_group(material)])
             rates['material']=material
             cutting=mill_time(volume,area,c.diameter,rates,asdict(c))
             minutes=cutting['rough_min']+cutting['finish_min']

@@ -15,7 +15,7 @@ export function MachineRouteSelector({routes,active,onChange,t}:{routes:MachineR
   </Stack>;
 }
 const operationLabel=(op:MachineOperation,t:T)=>{
-  const keys:Record<string,string>={turning:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};
+  const keys:Record<string,string>={engraving:'engraving',turning:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};
   const types=op.operations??[op.type];
   return types.map(k=>t(`machining.${keys[k]??'operation'}`)).join(' / ')+(op.thread?` ${op.thread}`:'')+(op.holes&&op.holes>1?` (${op.holes})`:'');
 };
@@ -33,7 +33,7 @@ export default function MachineRouteTable({route,selected,onSelect,t}:{route:Mac
         return <Fragment key={setup.setup}>{rows.map(op=><TableRow hover key={op.id} selected={selected===op.id} onClick={()=>onSelect(op.id)} sx={{cursor:'pointer'}}>
           <TableCell sx={sticky(0)}>{op.sequence}</TableCell><TableCell sx={sticky(1)}>{operationLabel(op,t)}</TableCell>
           <TableCell>{t(`machining.route_${op.machine}`)}</TableCell><TableCell>{op.setup}, {t(`machining.${setupSide(op.side_up)}`)}</TableCell>
-          <TableCell>{op.required_tool?t('machining.toolRequired',{diameter:op.diameter_mm,reach:op.required_reach_mm}):op.tool??'—'}{op.article && op.source_url?.startsWith('https://') && <> <Link href={op.source_url} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()}>{op.article}</Link></>}</TableCell>
+          <TableCell>{op.required_tool?t('machining.toolRequired',{diameter:op.diameter_mm,reach:op.required_reach_mm}):op.type==='engraving'?t('machining.engravingTool'):op.tool??'—'}{op.article && op.source_url?.startsWith('https://') && <> <Link href={op.source_url} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()}>{op.article}</Link></>}</TableCell>
           <TableCell>{number(op.rpm,0)}{op.rpm!=null&&op.assumed?<Box component="sup" sx={{color:'text.secondary'}}>*</Box>:null}</TableCell>
           <TableCell>{number(op.feed_mm_min)}{op.feed_mm_min!=null&&op.assumed?<Box component="sup" sx={{color:'text.secondary'}}>*</Box>:null}</TableCell>
           <TableCell>{number(op.ap_mm)} / {number(op.ae_mm)}{op.ap_mm!=null&&<Box component="sup" sx={{color:'text.secondary'}}>*</Box>}</TableCell>

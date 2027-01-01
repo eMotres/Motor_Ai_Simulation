@@ -17,7 +17,8 @@ def test_published_inventory_has_sources_and_requested_radius_tools():
     assert (rows['8556090']['diameter_mm'], rows['8556090']['corner_radius_mm']) == (4, 1)
     assert (rows['8556060']['diameter_mm'], rows['8556060']['corner_radius_mm']) == (3, .5)
     assert rows['8750205']['diameter_mm'] == 2.05
-    assert rows['8670500']['overall_length_mm'] is None
+    # OSG List 6300, catalogue p.91: EDP 8670500, D5, FL28, L66, shank6.
+    assert tuple(rows['8670500'][key] for key in ('diameter_mm', 'flute_length_mm', 'overall_length_mm', 'shank_mm')) == (5, 28, 66, 6)
     assert rows['8331000']['pitch_mm'] == .75
     assert rows['3420.00000']['diameter_mm'] == 34
     assert rows['3220.50000']['diameter_mm'] == 28

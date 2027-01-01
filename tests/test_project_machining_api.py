@@ -210,7 +210,7 @@ def test_no_parts_is_terminal_in_list_and_does_not_show_old_part_result(api):
     assert row["state"] == "no_parts"
     assert row["display_version"] == 2
     assert row["parts"] == [{"id": part_id("Body"), "name": "Body", "machined": False,
-                             "material": "aluminium", "material_given": True}]
+                             "material": "aluminium", "material_given": True, "material_known": True}]
     assert client.get("/api/projects/p1/machining/prj-test/v0002/verdict").json()["state"] == "no_parts"
 
 
@@ -351,3 +351,18 @@ def test_non_money_tool_editor_preserves_hidden_price(api, monkeypatch):
     row = client.get(url).json()
     row['catalogue']['tools'][0]['price'] = 20
     assert client.put(url, json=row).status_code == 403
+
+
+def test_unknown_material_stays_in_the_one_list_with_material_question(api):
+    client, root, result, key = api
+    atomic_json(root / "prj-test" / "parts.json", {
+        "Known": {"machined": True, "material": "40Cr"},
+        "Unfamiliar": {"machined": False, "material": "unidentified"},
+        "No material": {"machined": False, "material": ""},
+    })
+    response=client.get("/api/projects/p1/machining")
+    assert response.status_code==200
+    rows=response.json()['models'][0]['parts']
+    assert [r['name'] for r in rows]==['Known','No material','Unfamiliar']
+    assert [r['material_known'] for r in rows]==[True,False,False]
+    assert [r['machined'] for r in rows]==[True,False,False]

@@ -160,9 +160,11 @@ def _public_model(project_id: str, user: dict, project: dict, model: dict) -> di
     if state == "ready" and latest_result.get("catalogue_revision") != current_revision:
         state = "waiting"
     selections = normalize(read_json(_safe_output(folder / "parts.json")))
+    from motor_ai_sim.machining.parts import METALS
     parts = []
     for name, choice in selections.items():
-        parts.append({"id": part_id(name), "name": name, **choice})
+        parts.append({"id": part_id(name), "name": name, **choice,
+                      "material_known": bool(METALS.search(choice["material"]))})
     display = finished or failed_attempt
     if display:
         summaries = {part.get("id"): part for part in display.get("parts", [])}

@@ -48,7 +48,10 @@ def test_long_tool_selected_only_after_short_depth_fails():
     from motor_ai_sim.machining.tool_selection import preselect
     short=Cutter('short',2,flute_length=3,stickout=10)
     long=Cutter('long',2,flute_length=8,stickout=12)
-    grid=Dexel(np.eye(3),np.array([-10.,-10.]),1.,np.full((21,21),-10.,np.float32),0.,-10.)
+    # A real wall beside the narrow pocket blocks the short tool's shank.
+    # Uniform air cannot justify a longer tool merely from raw stock depth.
+    h=np.full((21,21),-10.,np.float32);h[10,11]=0.
+    grid=Dexel(np.eye(3),np.array([-10.,-10.]),1.,h,0.,-10.)
     for depth,expected in [(2,'short'),(5,'long')]:
         selected=preselect([short,long],{'faces':[]},grid,np.array([[0.,0.,-depth]]),np.array([[0.,0.,1.]]),0.)
         assert selected[0][1].name==expected
@@ -142,12 +145,33 @@ def test_reamer_match_and_missing_geometry_stays_unmatched():
 
 def test_dominated_holder_steps_do_not_build_wide_maps():
     from motor_ai_sim.machining.checker.kernel import Cutter,Dexel,cutter_envelope
-    grid=Dexel(np.eye(3),np.array([0.,0.]),1.,np.zeros((20,20),np.float32),0.,-20.)
+    # A shallow finished part puts both holder steps above every obstacle.
+    grid=Dexel(np.eye(3),np.array([0.,0.]),1.,np.zeros((20,20),np.float32),0.,-4.)
     tool=Cutter('real',2,flute_length=6,stickout=8.5,holder_steps=[(34,0),(80,19)],catalogue_id='real')
     field=cutter_envelope(grid,tool,1.)
-    # The 6 mm depth limit dominates every possible nut/body height here.
     assert 17. not in grid.dilation_cache and 40. not in grid.dilation_cache
     assert np.isfinite(field).all()
+
+
+def test_catalogue_holder_is_not_hidden_by_an_invented_depth_floor():
+    from motor_ai_sim.machining.checker.kernel import Cutter,Dexel,cutter_envelope
+    h=np.full((51,51),-20.,np.float32);h[25,35]=0.
+    grid=Dexel(np.eye(3),np.array([-25.,-25.]),1.,h,0.,-20.)
+    tool=Cutter('real',2,flute_length=6,stickout=8.5,holder_steps=[(34,0),(80,19)],catalogue_id='real')
+    field=cutter_envelope(grid,tool,1.)
+    assert 17. in grid.dilation_cache
+    assert 40. not in grid.dilation_cache  # Body starts above every obstacle.
+    assert field[25,25] == pytest.approx(-7.5)  # Nut wall + 1 mm clearance.
+
+
+def test_open_space_does_not_force_a_longer_flute_from_stock_depth():
+    from motor_ai_sim.machining.checker.kernel import Cutter,Dexel
+    from motor_ai_sim.machining.tool_selection import preselect
+    short=Cutter('short',2,flute_length=3,stickout=10)
+    long=Cutter('long',2,flute_length=8,stickout=12)
+    grid=Dexel(np.eye(3),np.array([-10.,-10.]),1.,np.full((21,21),-10.,np.float32),0.,-10.)
+    selected=preselect([short,long],{'faces':[]},grid,np.array([[0.,0.,-5.]]),np.array([[0.,0.,1.]]),0.)
+    assert selected[0][1].name=='short'
 
 
 def test_coarse_subpixel_features_are_neutral_without_changing_fine_checks():

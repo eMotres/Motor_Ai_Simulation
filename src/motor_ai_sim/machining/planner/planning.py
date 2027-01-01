@@ -18,7 +18,8 @@ def mill_time(volume,area,diameter,rates,tool=None):
     rpm=max(rpm,machine.get('rpm_min',0))
     feed=rpm*teeth*fz;ap=min(m['ap_cap_mm'],diameter*m['ap_D_fraction'],tool.get('flute_length') or m['ap_cap_mm'])
     ae=diameter*m['ae_D_fraction'];original_ae=ae
-    group='steel' if 'steel' in rates.get('material','').lower() else 'aluminium'
+    from ..catalogue import material_group
+    group=material_group(rates['material'])
     kc=machine.get('specific_cutting_force_N_mm2',{}).get(group,2100. if group=='steel' else 800.)
     efficiency=machine.get('efficiency',.8);limit=machine.get('spindle_power_kw',2.2)
     requested_power=feed*ap*ae*kc/(60e6*efficiency)
@@ -56,6 +57,8 @@ def drill_feed(diameter,rates,tool=None):
     feed_rev=tool['fz_mm']*tool['teeth'] if published else base['feed_mm_rev']
     rpm=min(machine.get('rpm_max',base['rpm_cap']),base['rpm_cap'],1000*vc/(math.pi*diameter))
     rpm=max(rpm,machine.get('rpm_min',0));feed=rpm*feed_rev
-    kc=2100 if 'steel' in rates.get('material','').lower() else 800
+    from ..catalogue import material_group
+    group=material_group(rates['material'])
+    kc=machine.get('specific_cutting_force_N_mm2',{}).get(group,2100 if group=='steel' else 800)
     maximum_mrr=machine.get('spindle_power_kw',2.2)*60e6*machine.get('efficiency',.8)/kc
     return rpm,min(feed,maximum_mrr/(math.pi*(diameter/2)**2))

@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 PURCHASED = re.compile(r"(?:^|[ _-])(?:o[ _-]?rings?|seals?|inserts?)(?:$|[ _-])|shaft[ _-]*seal|screw|bolt|nut|bearing(?![_ ]*cap)|connector|board|resistor|washer|fastener|dowel|(?:^|[_ ]+)pin\b|magnet(?![_ ]*carrier)|coil|insulat|laminat|pcb|capacitor|diode|wire|winding|stator(?![_ ]*holder)|(?:^|[_ ]+)rotor(?![_ ]*hub)|sheet|core|encoder[_ ]ring\b(?![_ ]*carrier)|ring_gap|gap[_ ]pad|spring|^ring$|(?:^|[_ ])(?:iso|din)\b|^R_\d|^C_\d|^L_\d|^SOT|^SOIC|^WQFN|^TSSOP|^HTQFP|^WSON|^PG-|^D_S|^LED_|^Crystal_|^Molex_|^CONN-|^app_tmp|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-METALS = re.compile(r"alumin|aluminium|steel|stainless|6061|bronze|brass|titanium|copper alloy|\b(?:7075|2024|40Cr|42CrMo4|C45|Cr12\w*|SKD11|S235\w*|S355\w*|Q235\w*|1\.\d{4})\b|\b45#|\bPOM\b|\bPEEK\b", re.I)
+from .material_groups import MACHINABLE as METALS
 OWN_SHAPE = re.compile(r"shaft|holder|heatsink|heat sink|housing|carrier|sun|planet|hub|clamp|cover|cap|cheek|plate|tube|gear", re.I)
 
 
@@ -23,15 +23,14 @@ def propose(components: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if not valid_name(name):
             continue
         # A missing material is a proposal candidate when the geometry is a
-        # single solid.  The worker records the assumption explicitly; it is
-        # never silently presented as a specified alloy.
+        # single solid, but stays unticked until the user supplies a material.
         material_missing = not material
-        geometry_candidate = bool(c.get("solids", 1) == 1 and c.get("volume_mm3", 1) > 1)
+        geometry_candidate = bool(c.get("solids", 1) == 1 and c.get("volume_mm3", 1) > 0)
         own = bool(OWN_SHAPE.search(name) or re.match(r"^S\d+_ring$", name, re.I))
-        yes = bool((METALS.search(material) or (material_missing and geometry_candidate and own))
+        yes = bool(METALS.search(material)
                    and not PURCHASED.search(name) and not c.get("library_part")
                    and count <= 12 and c.get("solids", 1) == 1)
-        if PURCHASED.search(name) or c.get("library_part") or not (own or METALS.search(material)):
+        if PURCHASED.search(name) or c.get("library_part") or not (geometry_candidate or own or METALS.search(material)):
             continue
         shown_material = material
         out[name] = {"machined": yes, "material": shown_material,

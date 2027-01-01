@@ -112,7 +112,10 @@ test('machining page keeps every part in one list and marks missing material',()
   assert.match(page,/model\.state === 'no_parts'/);
   assert.match(page,/estimateForDisplay\(visibleRecord\?\.estimate\)/);
   assert.match(page,/setInterval\(\(\) => void refresh\(\), 15000\)/);
-  assert.match(en.materialNotGiven,/aluminium assumed/);
+  // A part without a material is not checked until one is given.
+  assert.equal(en.materialNotGiven,'Material?');
+  assert.match(page,/summary\.material_assumed \? 'machining\.materialAssumed'/);
+  assert.match(en.materialAssumed,/aluminium/);
   assert.ok(zh.materialNotGiven);
 });
 

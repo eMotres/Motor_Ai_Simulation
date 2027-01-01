@@ -19,6 +19,7 @@
     "parts": "零件",
     "partsToCheck": "要检查的零件",
     "materialNotGiven": "材料？",
+    "materialAssumed": "材料？按铝材检查",
     "model": "模型",
     "material": "材料",
     "check": "检查加工",

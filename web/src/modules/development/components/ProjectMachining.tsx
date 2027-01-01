@@ -270,7 +270,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             sx={{ textTransform: 'none', justifyContent: 'flex-start', textAlign: 'left', flex: 1, minWidth: 0, overflowWrap: 'anywhere', p: .5 }}><Stack alignItems="flex-start" sx={{ minWidth: 0 }}><Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }} color={p.machined ? undefined : 'text.secondary'}>{plainName(p.name,p.id)}</Typography><Typography color={!p.machined || p.state === 'failed' ? 'text.secondary' : tone(p.verdict) === 'success' ? 'success.main' : tone(p.verdict) === 'warning' ? 'warning.main' : tone(p.verdict) === 'error' ? 'error.main' : 'text.secondary'} sx={{ whiteSpace: 'normal', lineHeight: 1.25 }}>{!p.machined ? t('machining.notChecked') : p.state === 'failed' ? t('machining.couldNotCheck', { reason: plainReason(p.error ?? p.verdict, t) }) : verdict(p.verdict, p.issue_count ?? 0, t)}</Typography></Stack></Button>
         </Stack>)}
       </Stack>
-      {summary && (!summary.material_given || summary.material_known === false) && <Chip size="small" sx={{ mt: 1 }} label={t('machining.materialNotGiven')} />}
+      {summary && (!summary.material_given || summary.material_known === false) && <Chip size="small" sx={{ mt: 1 }} label={t(summary.machined && summary.material_assumed ? 'machining.materialAssumed' : 'machining.materialNotGiven')} />}
       {editable && summary && <TextField size="small" fullWidth label={t('machining.material')}
         defaultValue={summary.material ?? ''} key={`${model?.model_id}:${summary.id}:${summary.material}`} disabled={busy}
         onBlur={(e) => { if (e.target.value !== (summary.material ?? '')) void changeParts(summary.id, { material: e.target.value }); }} sx={{ mt: 1 }} />}

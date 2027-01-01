@@ -15,6 +15,7 @@
     "parts": "Parts",
     "partsToCheck": "Parts to check",
     "materialNotGiven": "Material?",
+    "materialAssumed": "Material? Checked as aluminium",
     "model": "Model",
     "material": "Material",
     "check": "Check machining",

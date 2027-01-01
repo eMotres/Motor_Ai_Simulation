@@ -19,5 +19,8 @@ test('fresh face tint follows current operation and normals remain unit vectors'
   const later=mesher.build(4,4,5);
   assert.ok([...later.colors].some(x=>x<1));
   const old=mesher.build(4,8,9);
-  assert.ok([...old.colors].every(x=>x===1));
+  // Cut before: plain metal. The untouched skin of the blank keeps its own colour.
+  const tint=(surface,x)=>{for(let i=0;i<surface.positions.length;i+=3)if(surface.normals[i]!==0&&surface.positions[i]===x)return [...surface.colors.slice(i,i+3)].map(v=>+v.toFixed(2));return null;};
+  assert.deepEqual(tint(old,1),[1,1,1]);
+  assert.deepEqual(tint(old,0),[.84,.66,.42]);
 });

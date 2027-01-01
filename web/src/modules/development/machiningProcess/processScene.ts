@@ -20,6 +20,10 @@ export function setupOrientation(frame:number[][]|null,axis?:number[]|null,turni
   return new THREE.Quaternion().setFromUnitVectors(direction,target);
 }
 
+/** The machine above the cutter would hide a small part: the nearer to the spindle, the clearer. Cutter and collet stay solid. */
+const SEE_THROUGH:Readonly<Record<string,number>>={nut:.5,holder:.24,spindle_nose:.13};
+const seeThrough=(object:THREE.Object3D,opacity:number|undefined)=>{if(opacity===undefined||!(object instanceof THREE.Mesh))return;const material=object.material as THREE.MeshStandardMaterial;material.transparent=true;material.opacity=opacity;material.depthWrite=false;object.renderOrder=2;};
+
 export function createToolAssembly(op:ProcessOperation):THREE.Group {
   const group=new THREE.Group(),d=op.tool?.dimensions_mm??{};
   if(op.kind.startsWith('turning')){
@@ -58,7 +62,7 @@ export function createToolAssembly(op:ProcessOperation):THREE.Group {
   }}
   const assembly=record(op.tool?.assembly);
   const dims=(name:string)=>record(record(assembly[name]).dimensions_mm);
-  const add=(name:string,start:number,color:string)=>{const dd=dims(name),r=number(dd.outer_diameter)/2,sourceLength=number(dd.length),h=sourceLength>0?sourceLength:r>0?Math.max(3,Math.min(14,r*.75)):0;if(r>0&&sourceLength<=0)group.userData[`${name}DisplayExtentAssumed`]=true;cylinder(r,h,start,color);return h;};
+  const add=(name:string,start:number,color:string)=>{const dd=dims(name),r=number(dd.outer_diameter)/2,sourceLength=number(dd.length),h=sourceLength>0?sourceLength:r>0?Math.max(3,Math.min(14,r*.75)):0;if(r>0&&sourceLength<=0)group.userData[`${name}DisplayExtentAssumed`]=true;cylinder(r,h,start,color);if(r>0&&h>0)seeThrough(group.children[group.children.length-1],SEE_THROUGH[name]);return h;};
   add('collet',colletStart,'#bec3bf');const nutLength=add('nut',colletStart,'#747d82');
   const holderStart=Math.max(colletStart+nutLength,colletStart+number(dims('holder').start_from_nut_mm));
   const holderLength=add('holder',holderStart,'#747f89');
@@ -130,6 +134,17 @@ export function placeTableForSetup(table:THREE.Mesh,center:THREE.Vector3,size:TH
   const base=(table.geometry as THREE.BoxGeometry).parameters;
   table.scale.set(Math.max(12,bounds.max.x-bounds.min.x+4)/base.width,Math.max(12,bounds.max.y-bounds.min.y+4)/base.height,1);
   table.position.set((bounds.min.x+bounds.max.x)/2,(bounds.min.y+bounds.max.y)/2,bounds.min.z-height/2);
+}
+
+/** Cells [from, to) of the blank when it is a block, otherwise null: a round bar has empty corners and no box as outline. */
+export function blankBlock(removal:ArrayLike<number>,shape:readonly number[],firstTick:number):{from:[number,number,number];to:[number,number,number]}|null {
+  const [nx,ny,nz]=shape,from:[number,number,number]=[nx,ny,nz],to:[number,number,number]=[0,0,0];
+  for(let z=0,i=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++,i++)if(removal[i]>=firstTick){
+    if(x<from[0])from[0]=x;if(x>=to[0])to[0]=x+1;if(y<from[1])from[1]=y;if(y>=to[1])to[1]=y+1;if(z<from[2])from[2]=z;if(z>=to[2])to[2]=z+1;
+  }
+  if(!(to[0]>from[0]))return null;
+  const filled=[from[0],to[0]-1].every(x=>[from[1],to[1]-1].every(y=>[from[2],to[2]-1].every(z=>removal[x+nx*(y+ny*z)]>=firstTick)));
+  return filled?{from,to}:null;
 }
 
 export function frameCamera(camera:THREE.PerspectiveCamera,target:THREE.Vector3,size:THREE.Vector3,viewingSetup=new THREE.Quaternion()):void {

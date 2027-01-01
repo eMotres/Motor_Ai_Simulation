@@ -1,6 +1,7 @@
 import MachineRouteTable, { MachineRouteSelector } from './MachineRouteTable';
 import { chooseMachineRoute, type MachineRoute } from '../machineRoutes';
 import MachiningTools from './MachiningTools';
+import MachiningCutterList, { type CommonCutter } from './MachiningCutterList';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { Box3, Group, MeshBasicMaterial, type Mesh, type Object3D } from 'three';
@@ -20,7 +21,7 @@ export interface MachiningPartSummary {
 export interface MachiningModel {
   model_id: string; title: string; version: number; state: string; parts: MachiningPartSummary[];
   display_version?: number; last_finished_version?: number; result_sha256?: string; error?: string; reason?: string;
-  common_cutters?: Array<{ id?: string; tool: string; pieces?: number; stages?: string[]; parts?: string[] }>;
+  common_cutters?: CommonCutter[];
 }
 export interface MachiningPartRecord {
   process?: { available?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
@@ -321,12 +322,6 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:`${physicalPieceCount}${displayedRoute.unknown_tool_count ? '+?' : ''}`}) : t('machining.noResult')}</Typography>
           {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}
         </Stack>
-        {!!model?.common_cutters?.length && <Box sx={{ mt: 1 }}>
-          <Typography sx={{ fontWeight: 700 }}>{t('machining.commonCutters')}</Typography>
-          {model.common_cutters.map((cutter, index) => <Typography key={cutter.id ?? `${cutter.tool}:${index}`}>
-            {cutter.tool} ({t('machining.pieces')}: {cutter.pieces ?? 1}{cutter.stages?.length ? `; ${cutter.stages.map(stage => t(`machining.${stage === 'rough' || stage === 'finish' ? stage : 'other'}`)).join(', ')}` : ''}){cutter.parts?.length ? ` — ${cutter.parts.map(id => model.parts.find(part => part.id === id)?.name ?? id).join(', ')}` : ''}
-          </Typography>)}
-        </Box>}
         <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
           <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
             objectScene={routeScene} tools={{ hidden: new Set<string>(), explode: 0, section: { on: false, axis: 'x', position: 0 }, measure: false }} fullAccess highlight={highlight} onSelect={onSceneSelect}
@@ -352,6 +347,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           {issueLabel(group,t)}
         </Button></Tooltip>)}{issueGroups.length > 12 && <Button size="small" onClick={() => setShowAllIssues((value)=>!value)}>{showAllIssues ? t('machining.less') : t('machining.more',{count:issueGroups.length-12})}</Button>}</Stack>
         {visibleRecord.not_checked && visibleRecord.not_checked.length > 0 && <Box component="details" sx={{ color: 'text.secondary', mt: 1 }}><Box component="summary" sx={{ cursor: 'pointer' }}>{t('machining.notChecked')}</Box><Typography>{notCheckedGroups(visibleRecord.not_checked).map((group) => `${group.count} ${t(`machining.${group.key}`)}`).join(', ')}</Typography></Box>}
+        {!!model?.common_cutters?.length && <MachiningCutterList cutters={model.common_cutters} parts={model.parts} t={t} />}
       </>}
       {!loading && !visibleRecord && !partLoading && <Typography>{t('machining.noResult')}</Typography>}
         </Box>

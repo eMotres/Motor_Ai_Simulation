@@ -192,6 +192,9 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
         selected_milling_slots.update(choice["milling_pieces"])
         route["operations"] = copy.deepcopy(candidate["operations"])
         route["totals"] = copy.deepcopy(candidate["totals"])
+        route["milling_assignment_audit"] = copy.deepcopy(candidate.get("milling_assignment_audit", {}))
+        route["allocation_mode"] = candidate.get("allocation_mode")
+        part["milling_assignment_audit"] = copy.deepcopy(route["milling_assignment_audit"])
         route["unknown_tool_count"] = route["totals"].get("missing_tool_count", 0)
         _route_colours(route)
         part["selected_machine_route"] = route["id"]
@@ -237,10 +240,11 @@ def build_common_list(parts, catalogue):
             stage = op.get("stage", "other")
             row = uses.setdefault(ident, {"stages": set(), "parts": set(), "part_names": {}, "uses": set(), "tool": op.get("tool"), "slots": set()})
             row["slots"].update(_piece_slots([op]))
-            row["stages"].add(stage)
+            stages={stage}|{pass_row["stage"] for pass_row in op.get("stage_passes", [])}
+            row["stages"].update(stages)
             row["parts"].add(part["id"])
             row["part_names"][part["id"]] = part.get("name", part["id"])
-            row["uses"].add((part["id"], stage))
+            row["uses"].update((part["id"], value) for value in stages)
     result = []
     for ident, use in sorted(uses.items()):
         definition = definitions[ident]

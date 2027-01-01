@@ -1,5 +1,7 @@
 import { latheDisplayData, latheOrientation, createLatheChuck } from './processLathe';
 import { processMessage } from './processMessages';
+import { strategyLabel } from './processStrategies';
+import type { TimedPolyline } from './processPointCodec';
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, FormControl, IconButton, MenuItem, Select, Slider, Stack, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
@@ -23,6 +25,7 @@ export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_ti
 export type ProcessOperation = {
   id:string; index:number; name:string; stage:'rough'|'finish'|'other'; kind:string; setup_id?:string|null; setup_index:number; path_sample_start?:number;time_start_tick?:number;time_end_tick?:number;
   full_path_spec?:FullPathSpec;
+  strategy?:string;strategy_axis?:string|null;strategy_id?:string;strategy_path?:TimedPolyline|null;overhead_minutes?:number;
   motion_clock?:Array<[number,number]>;
   frame:number[][]|null; axis_world?:number[]|null; path:ProcessPoint[];
   turning_profile?:{axis?:number[];axis_origin_mm?:number[];clock?:string;internal?:boolean;chucking_reversed?:boolean; grip_axial_interval_mm?:number[]; cut_axial_interval_mm?:number[]; held_radius_mm?:number; grip_length_mm?:number};
@@ -202,7 +205,7 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
   const volume=data.calculation.volume_check,volumeDifference=volumeDifferencePct(volume),volumeKnown=volumeDifference!==null,mismatch=volumeDifference!==null&&volumeDifference>=2;
   const targetCuts=finite(volume?.target_cells_removed??data.calculation.mesh_target?.removed_target_voxels),deepTargetCuts=finite(volume?.target_cells_removed_beyond_one_cell??targetCuts);
   const deepVolume=finite(volume?.deep_target_gouge_mm3);
-  const operationName=(item:ProcessOperation)=>{const key=OPERATION_KEYS[item.kind],name=t(`machining.${key??'operation'}`);return key==='turning'&&(item.stage==='rough'||item.stage==='finish')?`${name} (${t(`machining.${item.stage}`)})`:name;};
+  const operationName=(item:ProcessOperation)=>{const key=OPERATION_KEYS[item.kind],name=t(`machining.${key??'operation'}`);const label=key==='turning'&&(item.stage==='rough'||item.stage==='finish')?`${name} (${t(`machining.${item.stage}`)})`:name;return item.strategy?`${label} — ${strategyLabel(item.strategy,t,item.strategy_axis)}`:label;};
   const componentLabel=(name:string)=>{const part=object(object(op?.tool?.assembly)[name]),d=object(part.dimensions_mm),outer=finite(d.outer_diameter),length=finite(d.length),offset=finite(d.start_from_nut_mm??d.start_from_tool_tip_mm),truncated=part.display_truncated===true?` · ${t('machining.truncated')}`:'';return `${t(`machining.component_${name}`)}: ${outer?`Ø${outer} mm`:''}${length?` × ${length} mm`:''}${d.start_from_nut_mm!==undefined||d.start_from_tool_tip_mm!==undefined?` @ ${offset} mm`:''}${outer||length?'':'—'}${truncated}`;};
   if(data.stock.valid===false)return <Box sx={{p:1.25}}><Alert severity="info">{t('machining.notNc')}</Alert><Alert severity="error" sx={{mt:1}}>{t('machining.stockUnavailable')}</Alert></Box>;
   return <Stack direction={{xs:'column',md:'row'}} sx={{height:'100%',minHeight:0}}>
@@ -222,7 +225,7 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
     </Stack>
    </Stack>
    <Box data-testid="machining-operation-list" sx={{width:{xs:'100%',md:290},flexShrink:0,maxHeight:{xs:170,md:'none'},overflowY:'auto',p:1,borderLeft:{md:'1px solid var(--line-soft)'},borderTop:{xs:'1px solid var(--line-soft)',md:0}}}>
-    <Stack gap={.3}>{timeline.entries.filter(item=>item.setup_index===op?.setup_index).map(item=>{const i=timeline.entries.indexOf(item);return <Button key={item.id} data-operation-id={item.id} title={item.tool?.name??item.tool?.catalogue_id??''} size="small" variant={i===opIndex?'contained':'text'} onClick={()=>selectOp(i)} sx={{textTransform:'none',justifyContent:'flex-start',textAlign:'left',maxWidth:'100%',minWidth:0,whiteSpace:'nowrap','& .MuiButton-startIcon':{margin:0}}}><Box component="span" sx={{flex:'none'}}>{item.index+1}. {operationName(item)} ·&nbsp;</Box><Box component="span" sx={{minWidth:0,flex:'1 1 auto',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.tool?.name??item.tool?.catalogue_id??'—'}</Box><Box component="span" sx={{flex:'none',pl:.5}}>· {finite(item.cutting_minutes).toFixed(1)} {t('machining.minutes')}</Box></Button>;})}</Stack>
+    <Stack gap={.3}>{timeline.entries.filter(item=>item.setup_index===op?.setup_index).map(item=>{const i=timeline.entries.indexOf(item);return <Button key={item.id} data-operation-id={item.id} title={item.tool?.name??item.tool?.catalogue_id??''} size="small" variant={i===opIndex?'contained':'text'} onClick={()=>selectOp(i)} sx={{textTransform:'none',justifyContent:'flex-start',textAlign:'left',maxWidth:'100%',minWidth:0,whiteSpace:'nowrap','& .MuiButton-startIcon':{margin:0}}}><Box component="span" sx={{flex:'none'}}>{item.index+1}. {operationName(item)} ·&nbsp;</Box><Box component="span" sx={{minWidth:0,flex:'1 1 auto',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.tool?.name??item.tool?.catalogue_id??'—'}</Box><Box component="span" sx={{flex:'none',pl:.5}}>· {finite(item.total_minutes??item.cutting_minutes).toFixed(1)} {t('machining.minutes')}</Box></Button>;})}</Stack>
     <Box component="details" sx={{mt:1}}><Box component="summary" sx={{cursor:'pointer'}}>{t('machining.processDetails')}</Box>
       <Typography>{t('machining.notNc')}</Typography>
       {decodeFailed&&<Alert severity="error" sx={{my:.5}}>{t('machining.stockUnavailable')}</Alert>}

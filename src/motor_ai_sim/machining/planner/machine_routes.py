@@ -146,7 +146,12 @@ def machine_totals(operations, machine, tool_cost_min=2.):
         if cut is None:
             other=None
         elif op.get('path_time_certified'):
-            from .path_preselection import _nonnegative
+            def _nonnegative(value, name):
+                import math
+                value = float(value)
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f'{name} must be finite and nonnegative')
+                return value
             measured_cut=_nonnegative(cut,'cutting_min')
             plunge=_nonnegative(op.get('plunge_min'),'plunge_min')
             path_rapid=_nonnegative(op.get('rapid_min'),'rapid_min')

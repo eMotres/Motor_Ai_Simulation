@@ -148,6 +148,30 @@ def _swept_level(tip, grid, layers, step_down, order, start_tick, tick_span,
     return sweep
 
 
+def _reference_floor(tip, grid, layers):
+    """Spatial footprint of the live sweep, without disposable raster times."""
+    return [(offset, _disk_min(tip, radius/grid.pitch)) for radius, offset in layers]
+
+
+def _reference_presence(floors, grid, step_down, axial_level, rough_levels=None):
+    hit = np.zeros(floors[0][1].shape, bool)
+    for offset, floor in floors:
+        if step_down:
+            if rough_levels is not None:
+                levels = np.asarray(rough_levels, float)
+                eligible = np.flatnonzero(levels <= axial_level-offset+1e-8)
+                if not len(eligible):
+                    continue
+                cut_height = float(levels[eligible[0]])
+            else:
+                index = max(0, int(math.ceil((grid.top-(axial_level-offset))/step_down-1e-8)))
+                cut_height = grid.top-index*step_down
+            hit |= floor <= cut_height+grid.pitch*.5
+        else:
+            hit |= floor+offset <= axial_level+1e-8
+    return hit
+
+
 def _motion_clock(raw_events, start_tick, end_tick):
     """Schedule actual cutter visits over an operation's unchanged machine time.
 
@@ -328,9 +352,22 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     z_values = origin[2]+(np.arange(nz)+.5)*pitch
     world_x = origin[0]+(np.arange(nx)+.5)*pitch
     world_y = origin[1]+(np.arange(ny)+.5)*pitch
-    target = _target_mask(triangles, origin, shape, pitch)
+    shared = part.get('_strategy_reference_cache')
+    target_key = ('target',tuple(origin),tuple(shape),pitch)
+    if shared is not None and target_key in shared:
+        target = shared[target_key]
+    else:
+        target = _target_mask(triangles, origin, shape, pitch)
+        if shared is not None:
+            shared[target_key] = target
     is_round = str(stock.get('form', '')).lower().startswith('round')
-    initial = stock_mask((nz, ny, nx), pitch, origin)
+    stock_key=('stock',repr(stock),tuple(origin),tuple(shape),pitch)
+    original_initial=shared.get(stock_key) if shared is not None else None
+    if original_initial is None:
+        original_initial=stock_mask((nz, ny, nx), pitch, origin)
+        if shared is not None:
+            shared[stock_key]=original_initial
+    initial=original_initial.copy() if extension_axis is not None else original_initial
     original_stock_cells = int(np.count_nonzero(initial))
     if extension_axis is not None:
         axis, sign, _added = extension_axis
@@ -545,7 +582,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     if reconstructed:
         payload.setdefault('provenance', {})['reconstructed_source_route_maps'] = reconstructed
     cache = {}
-    tool_maps = {}
+    tool_maps = shared.setdefault('tool_maps',{}) if shared is not None else {}
     expected_keep = initial.copy()
     operation_maps = []
     first_release_ordinal = next((i for i, row in enumerate(route)
@@ -566,7 +603,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         # Match the checker's stock allowance along the selected spindle axis.
         corners = np.array([[box[i, 0], box[j, 1], box[k, 2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
         allowance = float((corners @ grid.frame[2]).max()-grid.top)
-        map_key = (si, tool.name, tool.stickout, repr(tool.holder_steps), allowance)
+        map_key = (si, tuple(grid.frame.ravel()), tuple(grid.origin), grid.pitch,
+                   tool.name, tool.stickout, repr(tool.holder_steps), allowance)
         if map_key not in tool_maps:
             tool_maps[map_key] = (_tip_map(grid, tool, allowance),
                                   cutter_envelope(grid, tool, allowance))
@@ -619,6 +657,13 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         'Continuous assembly and undeclared-fixture clearance remains unverified.')
     durations = np.asarray([max(0., float(op.get('cutting_minutes') or op.get('total_minutes') or 0.))
                             for op in payload['operations']], float)
+    if part.get('fixed_strategies'):
+        # Producer clocks carry physical minutes independently. Reserve an
+        # equal tick interval for every operation: tiny/zero-work rows must
+        # not round to an empty interval and donate their cells to the next.
+        if len(durations)>32766:
+            raise ValueError('Too many operations for disjoint uint16 intervals')
+        durations[:]=1.
     if not durations.any():
         durations[:] = 1.
     else:
@@ -627,6 +672,9 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     phases['prepare_seconds'] = time.perf_counter()-phase_started
     phase_started = time.perf_counter()
     for ordinal, (op, mapped) in enumerate(zip(payload['operations'], operation_maps)):
+        if part.get('_strategy_deadline') and time.perf_counter()>part['_strategy_deadline']:
+            from .fixed_strategy import PathBudgetExceeded
+            raise PathBudgetExceeded('Candidate scoring budget exhausted')
         source = route[ordinal]
         op['time_start_tick'] = 1+min(65533, int(cumulative[ordinal]*65533))
         op['time_end_tick'] = 1+min(65533, int(cumulative[ordinal+1]*65533))
@@ -798,9 +846,14 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                             for zi, zv in enumerate(z_values):
                                 yyw, xxw = np.meshgrid(world_y, world_x, indexing='ij')
                                 xyz = np.stack((xxw, yyw, np.full_like(xxw, zv)), axis=-1)
-                                keep = turning_remaining_mask(xyz, axis, axis_origin,
-                                                              pass_axial, pass_radius,
-                                                              internal=bool(turning.get('internal')))
+                                if cuts[0].get('pass_kind') == 'face':
+                                    from .turning_face import facing_contact
+                                    hit, event = facing_contact(xyz, axis, axis_origin, cuts)
+                                    keep = ~hit
+                                else:
+                                    keep = turning_remaining_mask(xyz, axis, axis_origin,
+                                                                  pass_axial, pass_radius,
+                                                                  internal=bool(turning.get('internal')))
                                 new = initial[zi] & (removed[zi] == RETAINED) & ~keep
                                 axial_at = np.sum((xyz-axis_origin)*axis, axis=-1)
                                 grip_lo, grip_hi = turning['grip_axial_interval_mm']
@@ -812,7 +865,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                                     new &= ~target[zi]
                                 if not np.any(new):
                                     continue
-                                event = np.interp(axial_at, pass_axial[sort], pass_ticks[sort])
+                                if cuts[0].get('pass_kind') != 'face':
+                                    event = np.interp(axial_at, pass_axial[sort], pass_ticks[sort])
                                 events = np.clip(np.ceil(event), op['time_start_tick']+1,
                                                  op['time_end_tick']-1).astype(np.uint16)
                                 removed[zi][new] = events[new]
@@ -845,9 +899,18 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         rows, cols = tip.shape
         yy, xx = np.indices(tip.shape)
         tick_span = max(1, op['time_end_tick']-op['time_start_tick'])
-        recovered_path = milling_path(tip, grid, source,
-                                      start_tick=op['time_start_tick'],
-                                      end_tick=op['time_end_tick'])
+        if part.get('fixed_strategies'):
+            # Only the chosen producer path is used. Retain a simple complete
+            # centre order for occupancy queries; do not build/compress a
+            # disposable legacy raster path for every scoring candidate.
+            reference_order=np.arange(rows*cols,dtype=np.uint32).reshape(rows,cols)
+            recovered_path={'path':[],'path_spec':None,'full_path_centres':rows*cols,
+                'order':reference_order,'order_span':rows*cols,
+                'nlevels':max(1,int(math.ceil((grid.top-grid.bottom+2.)/step_down))) if step_down else 1}
+        else:
+            recovered_path = milling_path(tip, grid, source,
+                                          start_tick=op['time_start_tick'],
+                                          end_tick=op['time_end_tick'])
         op['path'] = recovered_path['path']
         op['full_path_spec'] = recovered_path['path_spec']
         op['full_path_centres'] = recovered_path['full_path_centres']
@@ -864,6 +927,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         # Profile layers are swept at every admitted full-raster centre. The
         # thinned displayed path retains the same ordered lead-ins and links.
         layers = profile_layers(tool, grid.pitch)
+        reference_floors = _reference_floor(tip, grid, layers) if part.get('fixed_strategies') else None
         swept_cache = {}
         query_specs.append({'grid': grid, 'tip': tip, 'expected': expected,
                             'layers': layers, 'step_down': step_down,
@@ -884,9 +948,32 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         # Evaluate every stock cell. The checker envelope is used only for the
         # independent expected integration; removal is a disk sweep of path
         # centres admitted by the actual tip positions and cutter profile.
-        yyw, xxw = np.meshgrid(world_y, world_x, indexing='ij')
-        for zi, zv in enumerate(z_values):
-            world = np.stack((xxw, yyw, np.full_like(xxw, zv)), axis=-1)
+        # A cardinal side setup can be sliced in its own axial direction.
+        # Views retain the same world cells, avoiding a scan of every axial
+        # bin in every world-Z slice. Oblique setups keep the original order.
+        world_axes = [2, 1, 0]
+        sliced_axis = int(np.argmax(np.abs(grid.frame[2]))) if cardinal_axis else 2
+        swap_axis = 2-sliced_axis
+        world_axes[0], world_axes[swap_axis] = world_axes[swap_axis], world_axes[0]
+        view = lambda field: None if field is None else np.swapaxes(field, 0, swap_axis)
+        init_view, removed_view, expected_view = map(view, (initial, removed, expected_keep))
+        target_view, base_view = map(view, (target, base_region))
+        world_values = (world_x, world_y, z_values)
+        footprints=shared.setdefault('footprints',{}) if shared is not None and part.get('fixed_strategies') else None
+        footprint_key=(stock_key,tuple(grid.frame.ravel()),tuple(grid.origin),grid.pitch,grid.top,
+                       step_down,repr(source.get('replay_rough_levels_mm')),repr(layers),
+                       base_top if source.get('setup')==base_setup_id else None,
+                       hashlib.sha256(tip.tobytes()+expected.tobytes()).hexdigest())
+        cached_footprint=footprints.get(footprint_key) if footprints is not None else None
+        record_hit=np.zeros_like(initial) if footprints is not None and cached_footprint is None else None
+        record_expected=np.zeros_like(initial) if record_hit is not None else None
+        hit_view,expected_hit_view=map(view,(record_hit,record_expected))
+        rr, cc = np.meshgrid(world_values[world_axes[1]], world_values[world_axes[2]], indexing='ij')
+        for zi, zv in enumerate([] if cached_footprint is not None else world_values[sliced_axis]):
+            coordinates = [None, None, None]
+            coordinates[world_axes[0]] = np.full_like(rr, zv)
+            coordinates[world_axes[1]], coordinates[world_axes[2]] = rr, cc
+            world = np.stack(coordinates, axis=-1)
             local = world @ grid.frame.T
             ij = np.rint((local[..., :2]-grid.origin)/grid.pitch).astype(np.int32)
             valid = ((ij[..., 0]>=0)&(ij[..., 0]<cols)&(ij[..., 1]>=0)&(ij[..., 1]<rows))
@@ -899,35 +986,100 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             # layer. This matters when a side setup is viewed on world Z slices.
             bins = (np.rint(axial*1e8).astype(np.int64) if cardinal_axis else
                     np.floor((axial-1e-8)/grid.pitch).astype(np.int64))
-            for level in np.unique(bins[valid & initial[zi]]):
+            for level in np.unique(bins[valid & init_view[zi]]):
                 if level not in swept_cache:
                     axial_level = float(level)/1e8 if cardinal_axis else float(level)*grid.pitch
-                    swept_cache[level] = _swept_level(
-                        tip, grid, layers, step_down, order, op['time_start_tick'],
-                        tick_span, axial_level, order_span,
-                        source.get('replay_rough_levels_mm'))
-                belonging = valid & (bins == level) & initial[zi]
+                    if reference_floors is not None:
+                        present = _reference_presence(reference_floors, grid, step_down, axial_level,
+                            source.get('replay_rough_levels_mm'))
+                        swept_cache[level] = np.where(present, op['time_start_tick']+1, RETAINED).astype(np.uint16)
+                    else:
+                        swept_cache[level] = _swept_level(
+                            tip, grid, layers, step_down, order, op['time_start_tick'],
+                            tick_span, axial_level, order_span,
+                            source.get('replay_rough_levels_mm'))
+                belonging = valid & (bins == level) & init_view[zi]
                 sampled = swept_cache[level][jj[belonging], ii[belonging]]
                 events[belonging] = sampled
                 hit[belonging] = sampled != RETAINED
-            new = hit & (removed[zi] == RETAINED)
             if base_region is not None and source.get('setup') == base_setup_id:
-                new &= ~base_region[zi]
+                hit &= ~base_view[zi]
+            new = hit & (removed_view[zi] == RETAINED)
+            if base_region is not None and source.get('setup') == base_setup_id:
+                new &= ~base_view[zi]
             op_removed += int(np.count_nonzero(new))
             if target is not None:
-                cut_target = new & target[zi]
+                cut_target = new & target_view[zi]
                 count_target = int(np.count_nonzero(cut_target))
                 op_target_removed += count_target
                 if count_target and op_target_witness is None:
                     row, col = np.argwhere(cut_target)[0]
-                    op_target_witness = [float(world_x[col]), float(world_y[row]), float(zv)]
-            removed[zi][new] = events[new]
+                    op_target_witness = world[row, col].astype(float).tolist()
+            removed_view[zi][new] = events[new]
             if np.any(new):
                 op_event_ticks.append(events[new].astype(np.uint32))
-            expected_keep[zi] &= ~(valid & (axial > expected[jj, ii]+1e-8))
+            expected_view[zi] &= ~(valid & (axial > expected[jj, ii]+1e-8))
+            if hit_view is not None:
+                hit_view[zi]=hit
+                expected_hit_view[zi]=valid & (axial > expected[jj,ii]+1e-8)
+        if cached_footprint is not None:
+            hit=np.unpackbits(cached_footprint[0],count=initial.size).reshape(initial.shape).astype(bool)
+            expected_hit=np.unpackbits(cached_footprint[1],count=initial.size).reshape(initial.shape).astype(bool)
+            new=hit & (removed==RETAINED)
+            op_removed=int(np.count_nonzero(new))
+            if target is not None:
+                cut_target=new & target
+                op_target_removed=int(np.count_nonzero(cut_target))
+                if op_target_removed:
+                    k,j,i=np.argwhere(cut_target)[0]
+                    op_target_witness=(origin+(np.array([i,j,k])+.5)*pitch).tolist()
+            removed[new]=op['time_start_tick']+1
+            expected_keep &= ~expected_hit
+        elif record_hit is not None:
+            packed=(np.packbits(record_hit),np.packbits(record_expected))
+            while footprints and sum(a.nbytes+b.nbytes for a,b in footprints.values())+sum(x.nbytes for x in packed)>128_000_000:
+                footprints.pop(next(iter(footprints)))
+            footprints[footprint_key]=packed
         op['removed_cells'] = op_removed
+        if part.get('fixed_strategies'):
+            route[ordinal]['removed_cells'] = op_removed
         op['target_cells_removed'] = op_target_removed if target is not None else None
-        if op_removed:
+        if part.get('fixed_strategies'):
+            from .strategy_replay import build_operation_path
+            chosen, positions, timed, audit = build_operation_path(
+                op, source, grid, tip, tool, layers, model, removed, origin, pitch,
+                admission=part.get('centre_admission', 'legacy'),
+                timing_only=bool(part.get('_strategy_timing_only')), path_cache=part.get('_strategy_path_cache'))
+            if timed is not None:
+                removed.ravel()[positions] = timed
+            full_motion[ordinal]['timed_path'] = chosen
+            op.update({k: chosen[k] for k in ('strategy', 'strategy_id', 'strategy_axis')})
+            op['strategy_path'] = chosen['encoded']
+            op.pop('full_path_spec', None)
+            op['path_timing'] = {k: v for k, v in chosen['timing'].items() if k != 'records'}
+            op['path_audit'] = audit
+            op['cutting_minutes'] = chosen['timing'].get('cutting_minutes', 0.)
+            op['total_minutes'] = chosen['timing']['total_minutes']
+            op['path_source'] = 'fastest suitable path over work-bearing admitted centres'
+            op['full_path_centres'] = chosen['work_centres']
+            op['motion_clock'] = [[0., 0.], [1., 1.]]
+            path = []
+            for primitive, record in zip(chosen['primitives'], chosen['timing']['records']):
+                world = np.asarray(primitive['end_mm']) @ grid.frame
+                tick = op['time_start_tick']+(op['time_end_tick']-op['time_start_tick'])*record['end_min']/max(op['total_minutes'], 1e-12)
+                path.append(dict(zip(('x', 'y', 'z'), map(float, world)), kind=primitive['motion'], tick=int(tick)))
+            # Display witness only; the compact producer path is authoritative.
+            op['path'] = path[::max(1, int(math.ceil(len(path)/360)))]
+            if path and op['path'][-1] != path[-1]:
+                op['path'].append(path[-1])
+            route[ordinal].update({k: op[k] for k in ('strategy', 'strategy_id', 'strategy_axis')})
+            route[ordinal].update(cutting_min=op['cutting_minutes'],
+                rapid_min=chosen['timing'].get('rapid_minutes', 0.),
+                plunge_min=chosen['timing'].get('plunge_minutes', 0.),
+                path_time_certified=True, path_length_mm=chosen['length_mm'],
+                path_time_source='fastest suitable admitted-centre polyline',
+                automatic_path_key=chosen['automatic_path_key'])
+        elif op_removed:
             # A compact audit of the same event clock consumed by the viewer.
             # It makes chronology testable without serialising one field per
             # frame and prevents a late sweep from being mistaken for an
@@ -964,6 +1116,26 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                 'point_mm': op_target_witness, 'detail': 'A target voxel centre was removed by the sweep.',
                 'severity': 'target cell removed', 'color': 'red',
                 'sampled_target_cells': op_target_removed})
+    if part.get('fixed_strategies'):
+        if part.get('_prune_empty_strategy_operations'):
+            keep=[i for i,(source,op) in enumerate(zip(route,payload['operations']))
+                  if source.get('type') not in ('roughing','milling') or op.get('removed_cells')!=0]
+            payload['omitted_empty_operation_ids']=[op['id'] for i,op in enumerate(payload['operations']) if i not in keep]
+            route[:]=[route[i] for i in keep]
+            payload['operations']=[payload['operations'][i] for i in keep]
+            full_motion=[full_motion[i] for i in keep]
+            # _route returns a shallow list copy. Publish the filtered list
+            # before totals/signature are recomputed, retaining row identity.
+            selected_id=part.get('selected_machine_route')
+            selected=next((r for r in part.get('machine_routes',[]) if r.get('id')==selected_id),None)
+            if selected is not None:
+                selected['operations']=route
+        from .strategy_replay import finalize_path_times
+        finalize_path_times(part, payload, rates)
+        if part.get('_strategy_timing_only'):
+            payload['calculation']['seconds']=time.perf_counter()-started
+            payload['calculation']['timing_only']=True
+            return payload
     if base_deferred is not None:
         base_volume = float(np.count_nonzero(base_deferred)*pitch**3)
         payload['workholding']['base_volume_mm3'] = base_volume
@@ -993,7 +1165,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     phases['paths_and_removal_seconds'] = time.perf_counter()-phase_started
     phase_started = time.perf_counter()
     remaining_contact_seconds = max(.1, 54.5 - (time.perf_counter()-started))
-    contact_budget_per_operation = min(2., remaining_contact_seconds/max(1, len(route)))
+    contact_budget_per_operation = max(.1 if part.get('fixed_strategies') else 0.,
+        min(2., remaining_contact_seconds/max(1, len(route))))
     contact_input = [dict(op, catalogue_id=source.get('catalogue_id'))
                      for op, source in zip(payload['operations'], route)]
     contact_result = assembly_contacts(
@@ -1245,7 +1418,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     phase_started = time.perf_counter()
     payload['stock'] = {'origin_mm': origin.tolist(), 'shape': shape.tolist(),
                         'pitch_mm': pitch, 'stock_shape': 'round' if is_round else 'box',
-                        'time_quantum_ticks': 1,
+                        'time_quantum_ticks': 16 if part.get('fixed_strategies') else 1,
                         'encoding': 'zlib+uint16le', 'removed_at_base64': _encoded(removed),
                         'valid': bool(np.any(removed != RETAINED)), 'reason': None}
     payload['resolution_mm'] = pitch

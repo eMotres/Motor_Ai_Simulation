@@ -63,5 +63,5 @@ test('route strategy column and subtotal cells align with the thirteen headers',
   assert.equal(headings.length, 13);
   assert.equal(headings[2], "'strategy'");
   assert.equal(span + 3, headings.length);
-  assert.match(table, /strategyCandidatesTooltip\(op\.strategy_candidates, t\)/);
+  assert.doesNotMatch(table, /strategyCandidatesTooltip/);
 });

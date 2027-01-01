@@ -2,7 +2,7 @@ import { OPERATION_KEYS } from '../operationKeys';
 import { Fragment } from 'react';
 import { Box, Link, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { operationTotals, setupSide, type MachineRoute, type MachineOperation } from '../machineRoutes';
-import { strategyCandidatesTooltip, strategyLabel } from '../machiningProcess/processStrategies';
+import { strategyLabel } from '../machiningProcess/processStrategies';
 type T = (key: string, vars?: Record<string,unknown>)=>string;
 const number=(v?:number|null,digits=1)=>v==null || !Number.isFinite(v) ? '—' : Number(v.toFixed(digits)).toString();
 const sticky=(index:number)=>index<2 ? {position:'sticky',left:index===0?0:44,zIndex:1,bgcolor:'background.paper',minWidth:index===0?44:180} as const : {};
@@ -37,7 +37,7 @@ export default function MachineRouteTable({route,selected,onSelect,t}:{route:Mac
         const rows=route.operations.filter(op=>op.setup===setup.setup);
         return <Fragment key={setup.setup}>{rows.map(op=><TableRow hover key={op.id} selected={selected===op.id} onClick={()=>onSelect(op.id)} sx={{cursor:'pointer'}}>
           <TableCell sx={sticky(0)}>{op.sequence}</TableCell><TableCell sx={sticky(1)}>{operationLabel(op,t)}</TableCell>
-          <TableCell>{op.strategy ? <Tooltip title={strategyCandidatesTooltip(op.strategy_candidates, t)}><span>{strategyLabel(op.strategy, t, op.strategy_axis)}</span></Tooltip> : '—'}</TableCell>
+          <TableCell>{op.strategy ? strategyLabel(op.strategy, t, op.strategy_axis) : '—'}</TableCell>
           <TableCell>{t(`machining.route_${op.machine}`)}</TableCell><TableCell>{op.setup}, {t(`machining.${setupSide(op.side_up)}`)}</TableCell>
           <TableCell>{op.required_tool?t('machining.toolRequired',{diameter:op.diameter_mm,reach:op.required_reach_mm}):op.type==='engraving'?t('machining.engravingTool'):op.tool??'—'}{op.article && op.source_url?.startsWith('https://') && <> <Link href={op.source_url} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()}>{op.article}</Link></>}</TableCell>
           <TableCell><Tooltip title={op.cutting_source ?? (op.cutting_data_assumed ?? op.assumed ? t('machining.assumed') : op.source_url ?? '')}><span>{number(op.rpm,0)}{op.rpm!=null&&(op.cutting_data_assumed??op.assumed)?'*':null}</span></Tooltip></TableCell>

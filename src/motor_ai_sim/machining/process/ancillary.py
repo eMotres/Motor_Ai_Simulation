@@ -616,7 +616,14 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
                     point = origin + axis*axial_position + radial_dir*clearance
                     path.append({"x": float(point[0]), "y": float(point[1]), "z": float(point[2]),
                                  "kind": kind, "axial_mm": axial_position, "pass_index": pass_index})
-    return {"path": path, "tool_provenance": provenance, "tool_missing": tool_missing,
+    face_count, face_interval = 0, None
+    if not internal and not stage_finish:
+        from .turning_face import prepend_facing
+        path, face_count, face_interval = prepend_facing(
+            path, stock, axis, origin, radial_dir, [axial_min, axial_max], reverse, ap)
+        passes += face_count
+    return {"path": path, "face_pass_count": face_count, "face_allowance_interval_mm": face_interval,
+            "tool_provenance": provenance, "tool_missing": tool_missing,
             "missing_reason": reason if tool_missing else None,
             "clearance_claim": "unverified_missing_tool_geometry" if tool_missing else "assembly_clearance_not_evaluated",
             "profile_pitch_mm": pitch,

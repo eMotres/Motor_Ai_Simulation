@@ -118,7 +118,8 @@ def test_open_change_save_and_open_again_leaves_the_published_version_alone(clie
 
     listed = call(client, "admin", "GET").json()
     assert listed == {"models": [{"id": mid, "title": "Test plate", "version": 2, "published": 1, "projects": 1, "for_work": False,
-                                  "right": {"editor": None, "since": None, "waiting": 0, "mine": False}}], "can_edit": True, "can_publish": True}
+                                  "right": {"editor": None, "since": None, "waiting": 0, "mine": False},
+                                  "profile": {"unlock_expires_at": None}}], "can_edit": True, "can_publish": True}
     history = call(client, "admin", "GET", f"/{mid}/versions").json()["versions"]
     assert [(v["number"], v["state"], v["note"], v["author"]) for v in history] == [
         (2, "draft", "larger hole", ADMIN), (1, "published", "first", ADMIN)]

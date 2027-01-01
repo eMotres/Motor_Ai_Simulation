@@ -1,4 +1,4 @@
-"""One model, one person, one version profile grants. Catalogue data is read only."""
+"""One model, one stored profile change, 15 minutes. Catalogue data is read only."""
 from __future__ import annotations
 
 import time
@@ -23,8 +23,13 @@ def person_admin(user: dict | None, authorization: str | None = None, *, session
         signed = auth.resolve_user(authorization)
         if not isinstance(signed, dict) or str(signed.get("email") or "").strip().lower() != email:
             return False
+    return _registry_admin(email)
+
+
+def _registry_admin(email: str) -> bool:
+    """Check the grant issuer in the current registry, independently of the caller."""
     try:
-        rec = users._load().get(email)
+        rec = users._load().get(str(email or "").strip().lower())
     except Exception:  # an unreadable registry cannot prove a person
         return False
     return (isinstance(rec, dict) and not rec.get("disabled") and rec.get("kind") != "agent"
@@ -48,20 +53,31 @@ def grant(model_path: Path, user: dict, unlock_name: str, version: str, reason: 
 
 def current(model_path: Path, user: dict | None, unlock_name: str, version: str,
             unlock_name_kind: str = "die") -> dict[str, Any] | None:
-    if not person_admin(user):
+    if not isinstance(user, dict):
+        return None
+    saver = str(user.get("email") or user.get("uid") or "").strip().lower()
+    if not saver:
         return None
     record = json_store.read_json(_file(model_path), None)
     if not isinstance(record, dict):
         return None
     try:
-        valid = (record.get("email") == str(user["email"]).strip().lower()
+        # The registry last: the model list asks this for every model, and most records are used or over.
+        valid = (not record.get("used") and float(record.get("expires_at", 0)) > time.time()
+                 and record.get("version") == version
                  and record.get("unlock_name", record.get("die")) == unlock_name
                  and record.get("unlock_name_kind", "die") == unlock_name_kind
-                 and record.get("version") == version and not record.get("used")
-                 and float(record.get("expires_at", 0)) > time.time())
+                 and _registry_admin(str(record.get("email") or "")))
     except (TypeError, ValueError):
         return None
     return record if valid else None
+
+
+def follow(model_path: Path, grant_record: dict[str, Any], version: str) -> None:
+    """A save that changed nothing locked leaves the unlock standing: it goes on from the new version, with the same end."""
+    record = json_store.read_json(_file(model_path), None)
+    if record == grant_record:
+        json_store.atomic_write_json(_file(model_path), {**record, "version": version})
 
 
 def consume(model_path: Path, grant_record: dict[str, Any]) -> None:

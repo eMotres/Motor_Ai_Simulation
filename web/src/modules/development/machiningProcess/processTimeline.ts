@@ -9,8 +9,8 @@ export function playableOperations<T extends TimedOperation>(operations:readonly
 
 export function processTimeline<T extends TimedOperation>(operations:readonly T[],speed:number|'auto'='auto') {
   const entries=playableOperations(operations);
-  const turns=entries.map((op,i)=>i>0&&op.setup_index!==entries[i-1].setup_index?1:0);
-  const raw=entries.map(op=>Math.max(0.01,op.cutting_minutes||op.total_minutes||0.01)*60);
+  const turns:number[]=entries.map((op,i)=>i>0&&op.setup_index!==entries[i-1].setup_index?1:0);
+  const raw:number[]=entries.map(op=>Math.max(0.01,op.cutting_minutes||op.total_minutes||0.01)*60);
   const factor=speed==='auto'?raw.reduce((a,b)=>a+b,0)/Math.max(1,45-turns.reduce((a,b)=>a+b,0)):speed;
   const durations=raw.map(seconds=>seconds/Math.max(.001,factor));
   const total=durations.reduce((a,b)=>a+b,0)+turns.reduce((a,b)=>a+b,0);

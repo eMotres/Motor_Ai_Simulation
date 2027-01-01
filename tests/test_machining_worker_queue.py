@@ -85,6 +85,25 @@ def test_one_part_failure_keeps_other_result(tmp_path):
     assert (out / model.name / "v0002" / "generations" / result["generation"] / "parts" / part_id("Body") / "scene.glb").is_file()
 
 
+def test_part_of_unsupported_material_does_not_spoil_the_model(tmp_path):
+    model, files, out = _fixture(tmp_path)
+    called = []
+    def engine(step, destination, rates, **kwargs):
+        called.append(kwargs["name"])
+        destination.mkdir()
+        (destination / "scene.glb").write_bytes(b"glTF")
+        return {"verdict": "Can be made", "issues": []}
+    atomic_json(out / model.name / "parts.json", {
+        "Body": {"machined": True, "material": "aluminium"},
+        "Shaft": {"machined": True, "material": "PEEK"}})
+    result = worker.once(model.parent, files, out, engine, _extract)[0]
+    assert called == ["Body"]
+    assert result["state"] == "ready"
+    assert read_json(out / model.name / "v0002" / "result.json")["result_sha256"] == result["result_sha256"]
+    row = {part["name"]: part for part in result["parts"]}["Shaft"]
+    assert row["state"] == "failed" and row["verdict"] == "could not be checked: unsupported material PEEK"
+
+
 def test_no_parts_is_terminal_and_replaces_previous_result(tmp_path):
     model, files, out = _fixture(tmp_path)
     calls = []

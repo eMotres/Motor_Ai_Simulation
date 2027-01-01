@@ -14,3 +14,8 @@ def material_group(material):
     if STEEL.search(text): return 'steel'
     if ALUMINIUM.search(text): return 'aluminium'
     raise ValueError('No tool material group for ' + text)
+
+
+def has_group(material):
+    text = str(material)
+    return bool(STEEL.search(text) or ALUMINIUM.search(text))

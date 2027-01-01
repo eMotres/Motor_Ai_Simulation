@@ -3,7 +3,9 @@ import { chooseMachineRoute, type MachineRoute } from '../machineRoutes';
 import MachiningTools from './MachiningTools';
 import MachiningCutterList, { type CommonCutter } from './MachiningCutterList';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, CircularProgress, IconButton, MenuItem, Paper, Select, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import { Box3, Group, MeshBasicMaterial, type Mesh, type Object3D } from 'three';
 import { makeGltfLoader, type ObjectSceneAdapter, type PartGroup } from '../../viewer3d';
 import { ModelCanvas, type ModelCanvasHandle } from '../../viewer3d';
@@ -24,7 +26,7 @@ export interface MachiningModel {
   common_cutters?: CommonCutter[];
 }
 export interface MachiningPartRecord {
-  process?: { available?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
+  process?: { available?: boolean; pending?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
   machine_routes?: MachineRoute[];
   selected_machine_route?: string;
   setup_notes?: Array<{reason:string;direction?:number[]}>;
@@ -129,6 +131,22 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [processLoading,setProcessLoading]=useState(false);
   const [processError,setProcessError]=useState('');
   const processRequest=useRef(0);
+  // One window: the 3-D model and the machining take turns in it.
+  const [tab,setTab]=useState<'model'|'process'>(()=>readView('machining.tab',v=>v==='process'?v:null)??'model');
+  const [wholeScreen,setWholeScreen]=useState(false);
+  const changeTab=(next:'model'|'process')=>{setTab(next);writeView('machining.tab',next);};
+  const changeWholeScreen=(on:boolean)=>{
+    setWholeScreen(on);
+    // The page itself goes full screen, so menus opened from the window stay visible; a browser that refuses still gets the window over the page.
+    if(on)void document.documentElement.requestFullscreen?.().catch(()=>{});else if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});
+  };
+  useEffect(()=>{
+    if(!wholeScreen)return;
+    const left=()=>{if(!document.fullscreenElement)setWholeScreen(false);};
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!e.defaultPrevented)setWholeScreen(false);};
+    document.addEventListener('fullscreenchange',left);window.addEventListener('keydown',key);
+    return()=>{document.removeEventListener('fullscreenchange',left);window.removeEventListener('keydown',key);if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});};
+  },[wholeScreen]);
   const viewer = useRef<ModelCanvasHandle>(null);
   const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? openingMachiningModel(projectId, list?.models ?? []);
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
@@ -204,10 +222,10 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     return () => { window.removeEventListener('focus', update); document.removeEventListener('visibilitychange', update); };
   }, [projectId]);
   useEffect(() => {
-    if (!model || !['waiting', 'running'].includes(model.state)) return;
+    if (!model || (!['waiting', 'running'].includes(model.state) && !visibleRecord?.process?.pending)) return;
     const timer = window.setInterval(() => void refresh(), 15000);
     return () => window.clearInterval(timer);
-  }, [projectId, model?.model_id, model?.state]);
+  }, [projectId, model?.model_id, model?.state, visibleRecord?.process?.pending]);
   useEffect(() => {
     if (chosen.model && chosen.part) writeView(memory(projectId), chosen);
   }, [projectId, chosen.model, chosen.part]);
@@ -268,6 +286,8 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     catch(e){if(request===processRequest.current)setProcessError(String(e));}
     finally{if(request===processRequest.current)setProcessLoading(false);}
   };
+  const processReady=!!visibleRecord?.process?.available&&processMatchesRoute;
+  useEffect(()=>{if(tab==='process'&&processReady&&!processData&&!processLoading&&!processError)void showProcess();},[tab,processReady,processMemoryKey,processData,processLoading,processError]);
   const onSceneSelect = (name: string | null) => {
     const region = visibleRecord?.regions?.find((r) => name === r.mesh_node || name === `region:${r.id}`);
     if (region) { setSelectedIssue(null); setSelectedOp(operationForRegion(activeOperations, region.id)); }
@@ -322,19 +342,32 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
           <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:`${physicalPieceCount}${displayedRoute.unknown_tool_count ? '+?' : ''}`}) : t('machining.noResult')}</Typography>
           {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}
         </Stack>
-        <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
-          <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
-            objectScene={routeScene} tools={{ hidden: new Set<string>(), explode: 0, section: { on: false, axis: 'x', position: 0 }, measure: false }} fullAccess highlight={highlight} onSelect={onSceneSelect}
-            contextLostText={t('machining.noScene')} noViewText={t('machining.noScene')}
-            onReady={(ready) => { if (ready) viewer.current?.view('iso'); }} />
+        <Box data-testid="machining-window" sx={{ display:'flex', flexDirection:'column', border:'1px solid var(--line-soft)', bgcolor:'var(--panel-2)', ...(wholeScreen ? { position:'fixed', inset:0, zIndex:1250 } : { height:{ xs:560, md:'max(520px, calc(100vh - 110px))' } }) }}>
+          <Stack direction="row" alignItems="center" gap={1} sx={{ p:.5, borderBottom:'1px solid var(--line-soft)' }}>
+            <ToggleButtonGroup size="small" exclusive value={tab} onChange={(_,v)=>{if(v)changeTab(v as 'model'|'process');}} aria-label={t('machining.windowView')}>
+              <ToggleButton value="model" data-testid="machining-view-model" sx={{textTransform:'none',px:1.5,py:.4}}>{t('machining.viewModel')}</ToggleButton>
+              <ToggleButton value="process" data-testid="machining-view-process" sx={{textTransform:'none',px:1.5,py:.4}}>{t('machining.viewProcess')}</ToggleButton>
+            </ToggleButtonGroup>
+            <Typography noWrap sx={{ flex:1, minWidth:0, color:'text.secondary' }}>{wholeScreen ? plainName(visibleRecord.name, summary?.name ?? '') : ''}</Typography>
+            <IconButton size="small" onClick={()=>changeWholeScreen(!wholeScreen)} aria-label={t(wholeScreen?'machining.leaveFullScreen':'machining.fullScreen')} title={t(wholeScreen?'machining.leaveFullScreen':'machining.fullScreen')} data-testid="machining-full-screen">{wholeScreen?<FullscreenExitIcon />:<FullscreenIcon />}</IconButton>
+          </Stack>
+          <Box sx={{ position:'relative', flex:'1 1 0', minHeight:0 }}>
+            {/* Both stay in place and keep their camera; only one is visible. */}
+            <Box sx={{ position:'absolute', inset:0, visibility:tab==='model'?'visible':'hidden' }}>
+              <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
+                objectScene={routeScene} tools={{ hidden: new Set<string>(), explode: 0, section: { on: false, axis: 'x', position: 0 }, measure: false }} fullAccess highlight={highlight} onSelect={onSceneSelect}
+                contextLostText={t('machining.noScene')} noViewText={t('machining.noScene')}
+                onReady={(ready) => { if (ready) viewer.current?.view('iso'); }} />
+            </Box>
+            <Box sx={{ position:'absolute', inset:0, visibility:tab==='process'?'visible':'hidden' }}>
+              {tab==='process'&&!visibleRecord.process?.available&&<Typography sx={{p:2}}>{t('machining.processUnavailable')}</Typography>}
+              {tab==='process'&&!!visibleRecord.process?.available&&!processMatchesRoute&&<Typography sx={{p:2}}>{t('machining.processRouteMismatch',{route:visibleRecord.process.route_id??''})}</Typography>}
+              {tab==='process'&&processLoading&&<Stack direction="row" gap={1} alignItems="center" sx={{p:2}}><CircularProgress size={18} /><Typography>{t('machining.processLoading')}</Typography></Stack>}
+              {tab==='process'&&processError&&<Alert severity="error" action={<Button onClick={()=>void showProcess()}>{t('machining.showProcess')}</Button>}>{processError}</Alert>}
+              {processData&&processMatchesRoute&&<Suspense fallback={<CircularProgress size={18} aria-label={t('machining.processLoading')} />}><MachiningProcessViewer data={processData} memoryKey={processMemoryKey} t={t} active={tab==='process'} /></Suspense>}
+            </Box>
+          </Box>
         </Box>
-        <Stack direction="row" gap={1} alignItems="center" sx={{mt:1}}>
-          <Button variant="outlined" disabled={!visibleRecord.process?.available||!processMatchesRoute||processLoading} onClick={()=>void showProcess()}>{processLoading?t('machining.processLoading'):t('machining.showProcess')}</Button>
-          {!visibleRecord.process?.available&&<Typography>{t('machining.processUnavailable')}</Typography>}
-          {!!visibleRecord.process?.available&&!processMatchesRoute&&<Typography>{t('machining.processRouteMismatch',{route:visibleRecord.process.route_id??''})}</Typography>}
-        </Stack>
-        {processError&&<Alert severity="error">{processError}</Alert>}
-        {processData&&processMatchesRoute&&<Suspense fallback={<CircularProgress size={18} aria-label={t('machining.processLoading')} />}><MachiningProcessViewer data={processData} memoryKey={processMemoryKey} t={t} onClose={()=>{processRequest.current+=1;setProcessData(null);}} /></Suspense>}
         {sceneLegend.length > 0 && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: .5 }}><Typography>{t('machining.legend')}</Typography>{displayedRoute?.tool_colors && Object.entries(displayedRoute.tool_colors).map(([name,color])=><Tooltip key={name} title={name}><Chip size="small" label={name} sx={{borderLeft:`8px solid ${color}`,maxWidth:300}} /></Tooltip>)}{sceneLegend.filter(item=>!displayedRoute?.tool_colors || !['machinedRegion','smallCutterRegion'].includes(item.key)).map(({color,key})=><Chip key={`${key}:${color}`} size="small" label={t(`machining.${key}`)} sx={{ borderLeft: `8px solid ${color}` }} />)}</Stack>}
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.operations')}</Typography>
         {visibleRecord.machine_routes && <MachineRouteSelector routes={visibleRecord.machine_routes} active={activeRoute} onChange={pickRoute} t={t} />}

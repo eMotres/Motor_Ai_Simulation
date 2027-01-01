@@ -108,7 +108,7 @@ def drill_contact_fraction(points, axis, tip_start_mm, tip_end_mm,
 
 
 def turning_remaining_mask(points, axis, origin_mm, profile_axial_mm,
-                           profile_radius_mm, allowance_mm=0.) -> np.ndarray:
+                           profile_radius_mm, allowance_mm=0., *, internal=False) -> np.ndarray:
     """Keep points inside a target's axial radial envelope plus stock allowance.
 
     Profile axial coordinates are millimetres measured from ``origin_mm`` along
@@ -139,6 +139,9 @@ def turning_remaining_mask(points, axis, origin_mm, profile_axial_mm,
     radial_vector = delta - point_axial[..., None] * direction
     point_radius = np.linalg.norm(radial_vector, axis=-1)
     in_profile = (point_axial >= axial[0] - 1e-10) & (point_axial <= axial[-1] + 1e-10)
+    if internal:
+        limit = np.maximum(0., np.interp(point_axial, axial, radius)-allowance)
+        return (~in_profile) | (point_radius >= limit-1e-10)
     limit = np.interp(point_axial, axial, radius) + allowance
     # This profile describes only the declared axial turning interval. Holding
     # endpoint radii outside it would silently remove material beyond the

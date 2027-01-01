@@ -1,3 +1,4 @@
+import { createLatheTool, createMillingChuck } from './processLathe.ts';
 import * as THREE from 'three';
 import type { MachiningProcessData, ProcessOperation } from './MachiningProcessViewer';
 
@@ -26,13 +27,7 @@ const seeThrough=(object:THREE.Object3D,opacity:number|undefined)=>{if(opacity==
 
 export function createToolAssembly(op:ProcessOperation):THREE.Group {
   const group=new THREE.Group(),d=op.tool?.dimensions_mm??{};
-  if(op.kind.startsWith('turning')){
-    const insert=record(record(op.tool?.assembly).insert),id=record(insert.dimensions_mm);
-    const length=number(id.length),width=number(id.width),thickness=number(id.thickness);
-    if(length>0&&width>0&&thickness>0){const mesh=new THREE.Mesh(new THREE.BoxGeometry(length,width,thickness),metal('#8e989c',.3));mesh.rotation.z=Math.PI/4;group.add(mesh);}
-    else group.userData.insertUnavailable=true;
-    return group;
-  }
+  if(op.kind.startsWith('turning'))return createLatheTool(op);
   const cutting=number(d.cutting_diameter),length=number(d.cutting_length),shank=number(d.shank_diameter),total=number(d.total_length),free=number(d.free_length),neck=number(d.neck_diameter),reach=number(d.reach),corner=number(d.corner_radius);
   const radius=cutting/2,drill=/drill/i.test(`${op.kind} ${op.tool?.name??''}`);
   const colletStart=Math.max(free,length);
@@ -75,6 +70,7 @@ export function createToolAssembly(op:ProcessOperation):THREE.Group {
 export function createFixtureGroup(setup:MachiningProcessData['setups'][number]):THREE.Group {
   const group=new THREE.Group();
   for(const fixture of setup.fixtures??[]){if(fixture.kind!=='box'||fixture.size_mm.length!==3||fixture.no_safe_grip)continue;
+    if(fixture.shape_assumption==='lathe display chuck from declared chuck envelope'){group.add(createMillingChuck(setup,fixture));continue;}
     if(fixture.soft_jaw_cutout){const geometry=softJawGeometry(fixture);if(!geometry){group.userData.softJawUnavailable=true;continue;}group.add(new THREE.Mesh(geometry,metal('#9ca7ac',.58)));continue;}
     const mesh=new THREE.Mesh(new THREE.BoxGeometry(...fixture.size_mm as [number,number,number]),metal('#879097',.5));
     mesh.position.fromArray(fixture.center_world_mm);

@@ -1,5 +1,6 @@
 /** Localize known producer diagnostics; preserve unknown source evidence. */
 export const processMessageKeys:Record<string,string> = {
+  "Replay and checker have not been compared.": "processNotCompared",
   "Paths are calculated from the supplied setup height fields; discretisation is reported.": "processCalculatedPaths",
   "This is a visualization record, not an NC program.": "notNc",
   "Fixture solids are assumed from the selected setup; check clamp placement before machining.": "processAssumedFixture",
@@ -24,7 +25,8 @@ export const processMessageKeys:Record<string,string> = {
   "fixture": "processClamp"
 };
 
-export function processMessage(text:string,t:(key:string,vars?:Record<string,unknown>)=>string):string {
+export function processMessage(text:string,t:(key:string,vars?:Record<string,unknown>)=>string,agrees?:boolean|null):string {
+  if(arguments.length>=3&&processMessageKeys[text]==='processComparisonFailure'&&agrees!==false)return t('machining.processNotCompared');
   const counted=text.match(/^(\d+) target voxel centres removed by (?:selected drill|profile turning)\.$/);
   if(counted)return t("machining.processTargetRemoval",{count:Number(counted[1])});
   return processMessageKeys[text]?t(`machining.${processMessageKeys[text]}`):text;

@@ -194,6 +194,8 @@
     "publishAsk": "将版本 {version} 标记为已发布版本？",
     "open": "打开",
     "edit": "编辑",
+    "desktop": "在 SolidCraft 中打开",
+    "desktopTip": "在您电脑上的程序中打开最新版本。在程序中每次保存都会成为此处的新版本。仅适用于已安装 AeroStator 助手的电脑。",
     "askAgain": "重新申请编辑权",
     "editingElsewhere": "编辑已在另一个窗口继续",
     "rightExpired": "编辑权已过期",

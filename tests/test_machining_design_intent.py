@@ -22,7 +22,7 @@ def test_body_material_count_and_component_owned_features():
     components = design_components(document)
     assert components[0]["count"] == 2
     assert propose(components)["machined group"]["machined"] is True
-    assert "electrical group" not in propose(components)
+    assert propose(components)["electrical group"]["machined"] is False
     features = design_features(document, "Rotor body")
     assert len(features) == 2
     assert features[0]["depth_mm"] == 12
@@ -60,7 +60,7 @@ def test_missing_material_is_structured_and_purchased_absent():
             {"name": "Socket screw", "material": "Steel", "solids": 1},
             {"name": "Output bearing cap", "material": "Steel", "solids": 1}]
     choices = propose(rows)
-    assert choices["Carrier"] == {"machined": True, "material": "", "material_given": False}
+    assert choices["Carrier"] == {"machined": False, "material": "", "material_given": False}
     assert choices["Magnet carrier"]["machined"] is True
     assert choices["Output bearing cap"]["machined"] is True
     assert "Socket screw" not in choices

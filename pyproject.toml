@@ -99,7 +99,7 @@ motor-sim = "motor_ai_sim.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-motor_ai_sim = ["py.typed", "development/schema.json", "development/schema_v1.json", "development/cost_estimate_schema.json", "help_docs/*.json", "help_docs/*.md", "digest/i18n/*.json"]
+motor_ai_sim = ["py.typed", "development/schema.json", "development/schema_v1.json", "development/cost_estimate_schema.json", "help_docs/*.json", "help_docs/*.md", "digest/i18n/*.json", "machining/tool_catalogue.json"]
 
 [tool.black]
 line-length = 100

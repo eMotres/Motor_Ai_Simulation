@@ -1,6 +1,7 @@
 {
   "schema_version": "machining.rates/3",
   "source": "assumed",
+  "engraving": {"feed_mm_min": 300, "depth_per_pass_mm": 0.1, "source": "Assumed marking budget; confirm equipment, material and passes"},
   "material": "6061 aluminium",
   "material_profiles": {
     "aluminium": {"density_kg_mm3": 2.7e-06, "material_EUR_kg": 8.0},
@@ -35,6 +36,7 @@
   "clamp_min_per_setup": 3.0,
   "index_min_per_angle": 0.4,
   "tool_change_min": 0.25,
+  "tool_cost_min": 2.0,
   "rapid_fraction_of_cutting": 0.15,
   "roughing": {
     "tool": "D10",

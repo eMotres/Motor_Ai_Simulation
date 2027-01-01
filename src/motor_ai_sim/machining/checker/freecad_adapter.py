@@ -130,6 +130,8 @@ def load_step(path,deflection=.02):
            'bbox_mm':[[bb.XMin,bb.YMin,bb.ZMin],[bb.XMax,bb.YMax,bb.ZMax]],
            'faces':metadata,'concave_edges':concave,'valid_solid':True,
            'extraction_seconds':time.perf_counter()-t}
+    from .engraving_geometry import detect_markings
+    model['engravings']=detect_markings(shape,metadata)
     return model,np.array(tri,float),np.array(face_ids,np.int32)
 
 

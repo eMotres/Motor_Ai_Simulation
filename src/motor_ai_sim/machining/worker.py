@@ -21,9 +21,10 @@ from pathlib import Path
 from typing import Callable
 
 from .parts import normalize, part_id, propose
+from .catalogue import snapshot as tool_snapshot, digest as tool_digest
 from .storage import atomic_json, read_json
 
-LIMIT_SECONDS = 180
+LIMIT_SECONDS = 300
 LIMIT_BYTES = 4 * 1024**3
 MAX_STEP_BYTES = 2 * 1024**3
 VERSION = "machining-worker-4"
@@ -83,7 +84,7 @@ def file_hash(path: Path) -> str:
 
 def engine_hash() -> str:
     root = Path(__file__).parent
-    files = [root / "worker.py", root / "extract.py", root / "parts.py", root / "engine.py",
+    files = [root / name for name in ("worker.py", "extract.py", "parts.py", "engine.py", "catalogue.py", "tool_catalogue.json", "tool_selection.py", "thread_tools.py")] + [
              *sorted((root / "planner").glob("*.py")),
              *sorted((root / "checker").glob("*.py"))]
     h = hashlib.sha256(VERSION.encode())
@@ -109,7 +110,7 @@ def rates_for(out: Path) -> dict:
 
 
 def version_dirs(model: Path, files: Path, out: Path) -> list[tuple[str, bool]]:
-    """Newest stored source is automatic; older versions need a request marker."""
+    """Newest first, followed by requested or catalogue-stale stored versions."""
     import re
     sources = sorted(p.stem for p in model.glob("v[0-9][0-9][0-9][0-9].sc")
                      if p.is_file() and not p.is_symlink())
@@ -118,7 +119,11 @@ def version_dirs(model: Path, files: Path, out: Path) -> list[tuple[str, bool]]:
     newest = sources[-1]
     requests = {p.name[8:] for p in (out / model.name).glob("request-v[0-9][0-9][0-9][0-9]")
                 if p.is_file() and not p.is_symlink() and re.fullmatch(r"request-v\d{4}", p.name)}
-    return [(newest, newest in requests)] + [(v, True) for v in sources if v != newest and v in requests]
+    revision = tool_digest(tool_snapshot(out))
+    stale = {v for v in sources if (out / model.name / v / 'result.json').is_file()
+             and read_json(out / model.name / v / 'result.json', {}).get('catalogue_revision') != revision}
+    return [(newest, newest in requests)] + [(v, v in requests) for v in reversed(sources)
+                                            if v != newest and (v in requests or v in stale)]
 
 
 def _child(request: Path, flag: str, deadline: int = LIMIT_SECONDS) -> int:
@@ -274,16 +279,16 @@ def _local_features(features: list[dict], component: dict) -> list[dict]:
         if component.get("occurrence_count", 1) > 1 and occurrence is None:
             # A local feature cannot be placed against an arbitrary assembly
             # copy. Preserve its size/depth fact, but no guessed coordinates.
-            for key in ("axis", "direction", "center", "origin", "point", "position", "face"):
+            for key in ("axis", "direction", "center", "origin", "point", "position", "face", "point_mm", "center_mm", "additional_faces"):
                 item.pop(key, None)
             result.append(item)
             continue
-        for key in ("axis", "direction", "center", "origin", "point", "position", "face"):
+        for key in ("axis", "direction", "center", "origin", "point", "position", "face", "point_mm", "center_mm"):
             value = item.get(key)
             if not isinstance(value, (list, tuple)) or len(value) != 3:
                 continue
             try:
-                point = key in {"center", "origin", "point", "position", "face"}
+                point = key in {"center", "origin", "point", "position", "face", "point_mm", "center_mm"}
                 vector = [float(v) for v in value]
                 if occurrence is not None:
                     # SolidCraft feature coordinates are component-local.
@@ -297,6 +302,9 @@ def _local_features(features: list[dict], component: dict) -> list[dict]:
                 item[key] = [sum(columns[j][i] * vector[j] for j in range(3)) for i in range(3)]
             except (TypeError, ValueError, IndexError):
                 continue
+        if isinstance(item.get("additional_faces"), list):
+            item["additional_faces"] = [row["face"] for row in _local_features(
+                [{"face": point} for point in item["additional_faces"]], component)]
         result.append(item)
     return result
 
@@ -334,9 +342,11 @@ def process_model(model: Path, files: Path, out: Path,
     source_sha = file_hash(source) if source.is_file() else None
     step_sha = file_hash(step)
     rates = rates_for(out)
+    catalogue = tool_snapshot(out)
+    catalogue_sha = tool_digest(catalogue)
     current_engine_sha = engine_hash()
     attempt_sha = canonical_hash({"source": source_sha, "step": step_sha,
-                                  "rates": rates,
+                                  "rates": rates, "catalogue_sha256": catalogue_sha,
                                   "selection": normalize(read_json(out / model.name / "parts.json")),
                                   "engine": current_engine_sha})
     requested = (out / model.name / ("request-" + target)).is_file()
@@ -352,6 +362,7 @@ def process_model(model: Path, files: Path, out: Path,
         rates = read_json(out / "rates.json")
         if (previous.get("selection_sha256") == canonical_hash(saved)
                 and previous.get("rates_sha256") == canonical_hash(rates)
+                and previous.get("catalogue_sha256") == catalogue_sha
                 and previous.get("engine_sha256") == current_engine_sha
                 and previous.get("source_sha256") == source_sha
                 and previous.get("step_sha256") == step_sha):
@@ -395,7 +406,7 @@ def process_model(model: Path, files: Path, out: Path,
             if selections != saved:
                 atomic_json(selections_path, selections)
             attempt_sha = canonical_hash({"source": source_sha, "step": step_sha,
-                                          "rates": rates, "selection": selections,
+                                          "rates": rates, "catalogue_sha256": catalogue_sha, "selection": selections,
                                           "engine": current_engine_sha})
             atomic_json(state_path, {"state": "running", "version": int(target[1:]),
                                      "attempt_sha256": attempt_sha, "started_at": time.time()})
@@ -405,6 +416,8 @@ def process_model(model: Path, files: Path, out: Path,
                       "source_sha256": source_sha, "step_sha256": step_sha,
                       "generation": generation,
                       "selection_sha256": canonical_hash(selections), "rates_sha256": canonical_hash(rates),
+                      "catalogue_sha256": catalogue_sha, "catalogue_revision": catalogue_sha,
+                      "catalogue_snapshot": catalogue,
                       "engine_sha256": current_engine_sha, "parts": []}
             published_parts = scratch / "published-parts"
             published_parts.mkdir()
@@ -414,7 +427,7 @@ def process_model(model: Path, files: Path, out: Path,
                 key = part_id(name)
                 features = _local_features(design_features(document, component["design_name"]), component)
                 fingerprint = canonical_hash({"shape": component["shape_hash"], "material": component["material"],
-                                              "features": features, "rates": rates, "engine": result["engine_sha256"]})
+                                              "features": features, "rates": rates, "catalogue_sha256": catalogue_sha, "engine": result["engine_sha256"]})
                 part_dir = published_parts / key
                 part_dir.mkdir(parents=True, exist_ok=True)
                 summary = {"id": key, "name": name, "material": component["material"],
@@ -436,11 +449,11 @@ def process_model(model: Path, files: Path, out: Path,
                         staging = scratch / (key + "-job")
                         if engine:
                             payload = engine(Path(component["step"]), staging, rates,
-                                             config={"material": component["material"]}, name=name, design_features=features)
+                                             config={"material": component["material"], "catalogue": catalogue}, name=name, design_features=features)
                         else:
                             request = scratch / (key + "-request.json")
-                            atomic_json(request, {"step": component["step"], "output": str(staging), "rates": rates,
-                                                  "config": {"material": component["material"]}, "name": name, "design_features": features})
+                            atomic_json(request, {"step": component["step"], "output": str(staging), "rates": rates, "catalogue_sha256": catalogue_sha,
+                                                  "config": {"material": component["material"], "catalogue": catalogue}, "name": name, "design_features": features})
                             memory_bytes = _child(request, "--part-job")
                             payload = read_json(staging / "part.json")
                         if not isinstance(payload, dict) or not (staging / "scene.glb").is_file():
@@ -452,6 +465,7 @@ def process_model(model: Path, files: Path, out: Path,
                                     "material_given": component.get("material_given", True),
                                     "material_assumed": component.get("material_assumed"),
                                     "model_id": model.name, "version": int(target[1:]),
+                                    "catalogue_revision": catalogue_sha, "catalogue_snapshot": catalogue,
                                     "fingerprint": fingerprint, "shape_hash": component["shape_hash"],
                                     "local_translation_mm": component["translation_mm"]})
                     atomic_json(part_dir / "part.json", payload)
@@ -478,11 +492,12 @@ def process_model(model: Path, files: Path, out: Path,
             accepted_rates_sha = result["rates_sha256"]
             accepted_selection_sha = result["selection_sha256"]
             if (file_hash(source) != source_sha or file_hash(step) != step_sha
+                    or tool_digest(tool_snapshot(out)) != catalogue_sha
                     or canonical_hash(read_json(out / "rates.json")) != accepted_rates_sha
                     or canonical_hash(normalize(read_json(selections_path))) != accepted_selection_sha):
                 raise RuntimeError("Machining inputs changed during the check; request the version again")
             newest_now = max((p.stem for p in model.glob("v[0-9][0-9][0-9][0-9].sc")), default=target)
-            if target != newest_now and not (out / model.name / ("request-" + target)).is_file():
+            if target != newest_now and not (dest / "result.json").is_file() and not (out / model.name / ("request-" + target)).is_file():
                 raise RuntimeError("A newer model version superseded this waiting check")
             result["result_sha256"] = canonical_hash(result)
             generation_dir = dest / "generations" / generation

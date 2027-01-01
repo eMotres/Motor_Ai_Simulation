@@ -100,20 +100,22 @@ test('one version polls at 60 seconds, pauses hidden and stops on every terminal
   }
 });
 
-test('machining page keeps the main list to selected parts and marks missing material',()=>{
+test('machining page keeps every part in one list and marks missing material',()=>{
   const page=readFileSync(new URL('../components/ProjectMachining.tsx',import.meta.url),'utf8');
-  assert.match(page,/selectedParts\.map/);
-  assert.match(page,/candidateParts\.map/);
+  assert.match(page,/\(model\?\.parts \?\? \[\]\)\.map/);
+  assert.match(page,/!p\.machined \? t\('machining\.notChecked'\)/);
   assert.match(page,/summary\?\.machined && model\?\.state !== 'no_parts' && recordKey ===/);
   assert.match(page,/summary\?\.machined, summary\?\.state\]/);
   assert.match(page,/m\.parts\.find\(\(p\) => p\.machined\)\?\.id \?\? m\.parts\[0\]\?\.id/);
-  assert.match(page,/writeView\(`\$\{memory\(projectId\)\}\.candidates`, showCandidates\)/);
   assert.match(page,/!summary\.material_given/);
   assert.match(page,/patch\.material !== undefined \? Boolean\(patch\.material\.trim\(\)\)/);
   assert.match(page,/model\.state === 'no_parts'/);
   assert.match(page,/estimateForDisplay\(visibleRecord\?\.estimate\)/);
   assert.match(page,/setInterval\(\(\) => void refresh\(\), 15000\)/);
-  assert.match(en.materialNotGiven,/aluminium assumed/);
+  // A part without a material is not checked until one is given.
+  assert.equal(en.materialNotGiven,'Material?');
+  assert.match(page,/summary\.material_assumed \? 'machining\.materialAssumed'/);
+  assert.match(en.materialAssumed,/aluminium/);
   assert.ok(zh.materialNotGiven);
 });
 

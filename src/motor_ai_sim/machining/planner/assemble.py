@@ -111,9 +111,9 @@ def build_part(source,out,rates_path):
     annotate_planar_recesses(c['issues'],m)
     turned_residuals=[]
     for issue in c['issues']:
-        if issue.get('severity')!='refuse' or issue.get('feature_kind')=='pin_groove':continue
+        if (issue.get('severity')!='refuse' and not issue.get('tool_requirement')) or issue.get('feature_kind')=='pin_groove':continue
         if gear_scope:continue
-        proof=turning_residual_proof(issue,m,res,t,face_ids)
+        proof=turning_residual_proof(issue,m,res,t,face_ids,catalogue=c.get('catalogue_snapshot'),material=rates['material'])
         if proof:
             turned_residuals.append((issue,proof))
         elif annular_process_review(issue,m,res,t,face_ids):
@@ -137,6 +137,8 @@ def build_part(source,out,rates_path):
         kind=str(feature.get('type',feature.get('kind',''))).lower()
         if 'thread' not in kind and 'hole' not in kind:
             continue
+        if any(row.get('source_feature_id') == feature.get('id') for row in c.get('declared_threads', [])):
+            continue
         bore=(thread_bore(feature,m.get('design_features',[]),m['faces'])
               if 'thread' in kind else feature_cylinder(feature,m['faces']))
         explicit_depth=feature.get('depth_mm',feature.get('depth'))
@@ -144,6 +146,8 @@ def build_part(source,out,rates_path):
             try:explicit_depth=design_number(explicit_depth)
             except (ValueError,SyntaxError,TypeError,ZeroDivisionError):explicit_depth=None
         if 'thread' in kind:
+            if any(row.get('source_feature_id') == feature.get('id') for row in c.get('declared_threads', [])):
+                continue
             unresolved=explicit_depth is None or bore is None or not (feature.get('designation') or feature.get('size') or feature.get('m'))
             issue_kind='thread_process_unresolved'
             reason='Stored thread requires a unique internal STEP bore, designation and explicit depth; no time credited.'
@@ -162,6 +166,11 @@ def build_part(source,out,rates_path):
                             'severity':'check','process_unresolved':True,'point_mm':point,
                             'feature':feature.get('designation') or feature.get('size') or feature.get('m'),
                             'reason':reason})
+    missing_drills={note['face']:note for note in c.get('tool_notes',[]) if note.get('code')=='no_drill'}
+    for issue in c['issues']:
+        linked=set(issue.get('faces',[]))
+        if linked and linked.issubset(missing_drills) and issue.get('kind')=='unreached_surface':
+            issue.update(severity='note',reason=missing_drills[next(iter(linked))]['text'],process_unresolved=False)
     gear_issues=[issue for issue in c['issues'] if gear_scope and gear_issue_owned(issue,gear_scope,m,res)]
     if gear_scope:
         # checker.volume retains at most 250000 picture samples; without
@@ -244,18 +253,8 @@ def build_part(source,out,rates_path):
             i.get('severity') in ('refuse','blocked','owner_restriction') for i in c['issues']):
         n=sum(bool(i.get('process_review')) for i in c['issues'])
         c['verdict']=f'Gear-cutting process review: {n} places'
-    for row in c['strategy']:
-        tool=next(x for x in c.get('process_tools',c['input']['cutters']) if x['name']==row['cutter'])
-        candidate_diameters=[x['diameter'] for x in c.get('process_tools',c['input']['cutters']) if x.get('kind','endmill')=='endmill']
-        corners=[r for r in c.get('inner_radii',[]) if r.get('face') in row['faces'] and r.get('radius_mm',99)<2
-                 and tool['diameter']<=2*r['radius_mm']+1e-6
-                 and not any(tool['diameter']<d<=2*r['radius_mm']+1e-6 for d in candidate_diameters)]
-        row['small_cutter']=bool(tool['diameter']<4 and tool.get('kind','endmill')=='endmill' and corners and not set(row['faces']).issubset(turned))
-        if row['small_cutter']:
-            corner=corners[0]
-            row['small_cutter_feature']=f"Milled inner corner R{corner['radius_mm']:g} on face {corner['face']}"
-            row['small_cutter_point_mm']=corner['point_mm']
-            row['small_cutter_locations']=[{'face':r['face'],'radius_mm':r['radius_mm'],'point_mm':r['point_mm']} for r in corners]
+    from ..small_tools import annotate_small_regions
+    annotate_small_regions(c,m,turned)
     # These are process-knowledge gaps, not physical places.  Keep the raw
     # checker file intact and classify the planner's final issue list before
     # producing either the scene colours or the customer verdict.
@@ -289,7 +288,7 @@ def build_part(source,out,rates_path):
        'stock':{'bbox_mm':c['input']['stock_bbox_mm'],'source':'assumed','form':'plate / rectangular billet'},'material':{'name':c['input']['material'],'source':'assumed'},
        'mesh':{'format':'glb','uri':'data:model/gltf-binary;base64,'+base64.b64encode(raw).decode(),'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest(),'nodes':nodes,
                'display_coordinate_rounding_mm':.001,'residual_display_cell_mm':pitch,
-               'region_method':'Witness-cell tessellation on STEP triangles; homogeneous triangles merged. Boundaries sampled at 1 mm, not toolpaths.',
+               'region_method':('Original STEP triangles; dominant checked-tool colour per triangle, unresolved triangles grey. Fine colour boundaries omitted to fit the display budget.' if c.get('coarse_region_display') else 'Witness-cell tessellation on STEP triangles; homogeneous triangles merged. Boundaries sampled at 1 mm, not toolpaths.'),
                'residual_method':'Boundary of occupied display cells from retained robust samples; sample cap can omit detail. Use numerical check volumes, never mesh volume.',
                'remaining_scope':'Final union residual after all candidate setups; red is unresolved hard geometry, amber is process review, grey is unassigned display evidence.'},
        'setups':[dict(s,part_node=nodes.get('part'),remaining_node=nodes.get('remaining'),review_node=nodes.get('remaining_review'),region_ids=[r['id'] for r in regions if r['setup']==s['id']]) for s in c['setups']],
@@ -304,6 +303,22 @@ def build_part(source,out,rates_path):
     p['internal_turning']=c.get('internal_turning',{});p['indexing']=c.get('indexing',{});p['process_tools']=c.get('process_tools',c['input']['cutters']);p['resolution']=c['resolution'];p['sampling_specks']=c.get('sampling_specks',[])
     # Presentation contract: checker uncertainty is retained as evidence but
     # is folded into neutral metadata rather than becoming a physical verdict.
+    # Keep requirements only for regions not owned by turning, drilling or gears.
+    requirements={}
+    for issue in c['issues']:
+        req=issue.get('tool_requirement')
+        if not req:continue
+        key=req['diameter_mm']
+        if key not in requirements:requirements[key]=dict(req,locations=[])
+        else:
+            row=requirements[key];row['reach_mm']=max(row['reach_mm'],req['reach_mm'])
+            row['area_mm2']+=req.get('area_mm2',0);row['volume_mm3']+=req.get('volume_mm3',0)
+            row['faces']=sorted(set(row['faces'])|set(req['faces']))
+        requirements[key]['locations'].append({'kind':'recess','point_mm':issue.get('point_mm'),'faces':req.get('faces',[])})
+    p['tool_requirements']=list(requirements.values())
+    for req in p['tool_requirements']:req['text']=f"not in the catalogue: D{req['diameter_mm']:g}, reach {req['reach_mm']:g} mm"
+    p['engravings']=c.get('engravings',[])
+    p['engraving_evidence']=c.get('engraving_evidence',[])
     p['not_checked']=not_checked
     p['not_counted']=[]
     if c.get('gear_scope'):
@@ -316,7 +331,11 @@ def build_part(source,out,rates_path):
     if c.get('annular_groove_reviews'):
         p['annular_groove_reviews']=c['annular_groove_reviews']
     p=route(p,c,m,t,rates)
-    omitted=[o for o in p.get('route',[]) if o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting']
+    from .machine_routes import add_machine_routes
+    p=add_machine_routes(p,c,m,w,source,rates)
+    selected_machine=next((r for r in p.get('machine_routes',[]) if r['id']==p.get('selected_machine_route')),None)
+    omitted=([o for o in selected_machine['operations'] if o.get('cutting_min') is None] if selected_machine else
+             [o for o in p.get('route',[]) if o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting'])
     for kind,label in (('threading','threads'),('drilling','holes'),('od_grooving','annular grooves')):
         count=sum(o.get('type')==kind for o in omitted)
         if count:p['not_counted'].append({'kind':label,'count':count})

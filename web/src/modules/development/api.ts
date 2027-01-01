@@ -61,6 +61,8 @@ export interface AgentPendingAction {
 }
 
 export const developmentApi = {
+  machiningTools: (id: string) => call<unknown>('GET', `${p(id)}/machining/tools`),
+  saveMachiningTools: (id: string, catalogue: unknown, revision: string) => call<unknown>('PUT', `${p(id)}/machining/tools`, { catalogue, revision }),
   machining: (id: string) => call<unknown>('GET', `${p(id)}/machining`),
   machiningVerdict: (id: string, model: string, version: number) => call<unknown>('GET', `${p(id)}/machining/${enc(model)}/v${String(version).padStart(4,'0')}/verdict`),
   machiningPart: (id: string, model: string, version: number, part: string, result_sha256?: string) => call<unknown>('GET', `${p(id)}/machining/${enc(model)}/v${String(version).padStart(4,'0')}/${enc(part)}${result_sha256 ? `?result_sha256=${enc(result_sha256)}` : ''}`),

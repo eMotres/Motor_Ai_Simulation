@@ -44,6 +44,7 @@ export function combineAdjacentOperations<T extends {id:string; title:string; ty
 }
 export function toolName(raw?: string, labels: {drill?:string; endMill?:string; turningTool?:string; countersink?:string; tap?:string; groovingBlade?:string; internalGroovingTool?:string; externalGroovingTool?:string} = {}): string {
   if (!raw) return '—';
+  if (/, D[0-9]/.test(raw)) return raw;
   const size=raw.match(/(?:DRILL|END_MILL|MILL)[_ ]?(?:D)?(\d+(?:\.\d+)?)/i)?.[1];
   const bullnose=raw.match(/^D(\d+(?:\.\d+)?)_R(\d+(?:\.\d+)?)_BULL$/i);
   if (bullnose) return `${labels.endMill ?? 'End mill'} ${bullnose[1]} mm / R${bullnose[2]}`;
@@ -70,12 +71,13 @@ export function verdictInfo(part: PartVerdict): { kind: 'success'|'warning'|'err
   if (/^(could not be checked|calculation failed)/i.test(raw)) return {kind:'unchecked',count:0};
   if (/^gear: teeth are cut on a gear machine/i.test(raw)) return {kind:'neutral',count:0};
   if (/^(not|cannot)/i.test(raw)) return {kind:'error',count};
-  if (/^needs/i.test(raw)) return {kind:'small',count,tool:raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
+  if (/^needs/i.test(raw)) return {kind:'small',count,tool:/^needs a small cutter:/i.test(raw) ? raw.replace(/^needs a small cutter:\s*/i,'') : raw.match(/D\d+(?:\.\d+)?/i)?.[0]};
   if (/^(check|look|gear-cutting process review)/i.test(raw) || count) return {kind:'warning',count};
   if (/^(ready|can be made)/i.test(raw)) return {kind:'success',count:0};
   return {kind:'unknown',count};
 }
 export interface MachiningIssue {
+  tool_requirement?: {diameter_mm:number;reach_mm:number};
   id: number; kind: string; severity?: string; issue_group_key?: string; place_id?: string;
   feature_kind?: string; diameter_mm?: number; closed_ends?: boolean;
   point_mm?: [number,number,number]; feature?: string; location?: string;
@@ -139,10 +141,21 @@ export function indexedDrillingTitle(op:{title:string;type?:string;included?:boo
 export function machiningReasonKey(raw?: string, state?: string): string {
   if (state === 'too_large') return 'reasonTooLarge';
   const value = (raw ?? '').toLowerCase();
-  if (value.includes('timeout') || value.includes('timed_out') || value.includes('exceeded 180 seconds')) return 'reasonTimeout';
+  if (value.includes('timeout') || value.includes('timed_out') || /exceeded \d+ seconds/.test(value)) return 'reasonTimeout';
   if (value.includes('memory') || value.includes('out of') || value.includes('oom') || value.includes('exceeded 4 gib')) return 'reasonMemory';
   if (value.includes('material')) return 'reasonMaterial';
   if (value.includes('no_selected_parts') || value.includes('no parts') || value.includes('no_parts') || value.includes('no machined components')) return 'reasonParts';
   if (value.includes('model source') || value.includes('step is not available')) return 'reasonSource';
   return 'unknownReason';
+}
+
+
+export type SmallCutterExplanation = { diameter_mm: number; kind: string; radius_mm?: number | null; z_mm: number; count: number };
+export function smallCutterLines(rows: SmallCutterExplanation[], t: (key:string, vars?:Record<string,unknown>)=>string): string[] {
+  return rows.map(row => t('machining.smallCutterPlace', {
+    diameter:row.diameter_mm, count:row.count,
+    place:t(`machining.smallPlace_${['bore','half_round_notch','inner_corner'].includes(row.kind)?row.kind:'recess'}${row.count===1?'_one':''}`),
+    radius:row.radius_mm == null ? '' : `R${Number(row.radius_mm.toFixed(3))}, `,
+    z:Number(row.z_mm.toFixed(3)),
+  }));
 }

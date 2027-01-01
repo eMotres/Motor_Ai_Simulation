@@ -33,15 +33,29 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
     upper=upper.reshape(shape[1],shape[0]);lower=lower.reshape(shape[1],shape[0])
     # First/last infinity is the space outside the finite solid, clipped to stock.
     planes=[np.full_like(lower,lo[2])]+[a for a in hits]+[np.full_like(lower,np.inf)]
-    bin_pitch=.5;bin_shape=np.ceil((hi-lo)/bin_pitch).astype(int)+1
+    bin_pitch=max(.5,float(np.max(hi-lo))/240) if pitch>.050001 else .5;bin_shape=np.ceil((hi-lo)/bin_pitch).astype(int)+1
     bins=np.zeros(tuple(bin_shape),float)
     minimum=np.full((bins.size,3),np.inf,np.float32)
     maximum=np.full((bins.size,3),-np.inf,np.float32)
     representative=np.zeros((bins.size,3),np.float32)
     sample_count=0; raw_volume=0.;cloud=[];cloud_count=0
     # Quantisation skin is separately reported, not called a manufacturing defect.
-    skin=.075
+    skin=(.075 if pitch<=.050001 else max(.075,1.5*pitch))
     skin_volume=0.
+    def classify(p):
+        keep=np.ones(len(p),bool)
+        for setup in side:
+            active=np.flatnonzero(keep)
+            if not len(active):break
+            keep[active]&=setup['grid'].query(setup['envelope'],p[active])<0
+        # A point is robustly residual only if it remains after every sweep
+        # is relaxed by the declared sampling tolerance in spindle direction.
+        robust=keep.copy()
+        for setup in setups:
+            active=np.flatnonzero(robust)
+            if not len(active):break
+            robust[active]&=setup['grid'].query(setup.get('relaxed_envelope',setup['envelope']),p[active]) < -skin
+        return keep,robust
     for a,b in zip(planes[0::2],planes[1::2]):
         start=np.maximum(a,lower);end=np.minimum(np.minimum(b,upper),hi[2])
         mask=np.isfinite(start)&(end>start+1e-6)
@@ -50,8 +64,9 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
         starts=start[iy,ix];ends=end[iy,ix]
         xx=origin[0]+ix*pitch; yy=origin[1]+iy*pitch
         # Column batches bound temporary allocations on tall or trapped cavities.
-        for offset in range(0,len(ix),4096):
-            sl=slice(offset,offset+4096)
+        batch=max(1,min(4096,200000//max(1,int(np.ceil(float((ends-starts).max())/pitch)))))
+        for offset in range(0,len(ix),batch):
+            sl=slice(offset,offset+batch)
             s=starts[sl];e=ends[sl];n=np.ceil((e-s)/pitch).astype(int)
             repeats=np.repeat(np.arange(len(s)),n)
             if not len(repeats):continue
@@ -59,19 +74,8 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
             dz=np.minimum(pitch,(e-s)[repeats]-local*pitch)
             z=s[repeats]+local*pitch+dz/2
             p=np.column_stack([xx[sl][repeats],yy[sl][repeats],z])
-            keep=np.ones(len(p),bool)
-            for setup in side:
-                active=np.flatnonzero(keep)
-                if not len(active):break
-                keep[active]&=setup['grid'].query(setup['envelope'],p[active])<0
+            keep,robust=classify(p)
             raw_volume+=float(dz[keep].sum()*pitch*pitch)
-            # A point is robustly residual only if it remains after every sweep
-            # is relaxed by the declared sampling tolerance in spindle direction.
-            robust=keep.copy()
-            for setup in setups:
-                active=np.flatnonzero(robust)
-                if not len(active):break
-                robust[active]&=setup['grid'].query(setup.get('relaxed_envelope',setup['envelope']),p[active]) < -skin
             skin_volume+=float(dz[keep & ~robust].sum()*pitch*pitch)
             p=p[robust];weights=dz[robust]*pitch*pitch
             sample_count+=len(p)
@@ -100,7 +104,7 @@ def remaining_material(model,triangles,setups,pitch=.05,allowance=1.,axial_cache
                         'bbox_mm':[mn.tolist(),mx.tolist()],
                         'point_mm':representative[keys[np.argmax(bins.ravel()[keys])]].tolist(),
                         'bbox_center_mm':((mn+mx)/2).tolist(),'size_mm':(mx-mn).tolist(),
-                        'evidence':'0.05 mm XY dexels and <= pitch axial quadrature',
+                        'evidence':f'{pitch:g} mm XY dexels and <= pitch axial quadrature',
                         'merge_distance_mm':bin_pitch})
     return {'volume_mm3':float(bins.sum()),'raw_discrete_volume_mm3':raw_volume,
             'uncertain_skin_volume_mm3':skin_volume,'regions':regions,

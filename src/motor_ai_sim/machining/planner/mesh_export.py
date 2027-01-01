@@ -24,7 +24,7 @@ def tiles(tri,spacing=1.):
                                      a+x1*ex+h1*(j+1)/ny*ey,a+x0*ex+h0*(j+1)/ny*ey]))
     return out
 
-def region_triangles(triangles,witnesses,check):
+def region_triangles(triangles,witnesses,check,max_display_cells=50000):
     """Homogeneous triangles stay coarse; mixed triangles split at witness cells."""
     lookup={(int(r['setup'][1:])-1,next(i for i,c in enumerate(check.get('process_tools',check['input']['cutters'])) if c['name']==r['cutter'])):f"region_{j+1}"
             for j,r in enumerate(check['strategy'])}
@@ -50,7 +50,16 @@ def region_triangles(triangles,witnesses,check):
     for label,name in enumerate(names):groups[name].extend(triangles[homogeneous&(first==label)])
     groups['part'].extend(triangles[homogeneous&(first<0)])
     groups['part'].extend(triangles[~valid])
-    for i in np.flatnonzero(valid&~homogeneous):
+    mixed=np.flatnonzero(valid&~homogeneous)
+    coarse=int(counts[mixed].sum())>max_display_cells
+    if coarse:check['coarse_region_display']=True
+    for i in mixed:
+        if coarse:
+            assigned=labels[starts[i]:ends[i]]
+            # Keep the exact original surface. Only colour boundaries become
+            # coarse; any unresolved witness keeps the whole triangle grey.
+            name='part' if np.any(assigned<0) else names[int(np.bincount(assigned).argmax())]
+            groups[name].append(triangles[i]);continue
         cells=tiles(triangles[i]);assert len(cells)==counts[i]
         for cell,label in zip(cells,labels[starts[i]:ends[i]]):
             if label>=0:

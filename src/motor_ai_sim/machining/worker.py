@@ -486,7 +486,12 @@ def process_model(model: Path, files: Path, out: Path,
                 part_dir.mkdir(parents=True, exist_ok=True)
                 summary = {"id": key, "name": name, "material": component["material"],
                            "material_given": component.get("material_given", True),
-                           "machined": True, "state": "ready"}
+                           "machined": True, "state": "ready",
+                           # The checker result is useful before the relatively
+                           # expensive animation replay has finished.  Keep the
+                           # readiness bit explicit so readers never infer it
+                           # from the existence of part.json alone.
+                           "process_ready": False}
                 if not summary["material_given"]:
                     summary["material"] = ""
                     summary["material_assumed"] = "aluminium"
@@ -554,17 +559,16 @@ def process_model(model: Path, files: Path, out: Path,
                 result["parts"].append(summary)
             apply_model_result(result, part_payloads, catalogue)
             for payload in part_payloads:
-                replay_started = time.perf_counter()
                 part_dir = published_parts / payload["id"]
-                source_dir = process_sources.get(payload["id"])
-                _publish_final_route_replay(source_dir, part_dir, payload, catalogue)
-                atomic_json(published_parts / payload["id"] / "part.json", payload)
-                atomic_json(published_parts / payload["id"] / "public.part.json", public_part(payload, False))
-                summary = next((row for row in result['parts'] if row['id'] == payload['id']), None)
-                if summary is not None:
-                    summary['calculation_seconds'] = round(
-                        summary['calculation_seconds'] + time.perf_counter() - replay_started, 3)
-                    atomic_json(part_dir / 'summary.json', summary)
+                if process_sources.get(payload["id"]) is None:
+                    # Cached records need only signature validation, no calculation.
+                    _publish_final_route_replay(None, part_dir, payload, catalogue)
+                else:
+                    payload['process'] = {'available': False, 'pending': True,
+                                          'reason': 'Replay calculation pending'}
+                atomic_json(part_dir / 'part.json', payload)
+                atomic_json(part_dir / 'public.part.json', public_part(payload, False))
+            result['replay_pending'] = any(p.get('process', {}).get('pending') for p in part_payloads)
             if not selected:
                 result["state"] = "no_parts"
                 result["error"] = "No machined components are selected"
@@ -584,11 +588,43 @@ def process_model(model: Path, files: Path, out: Path,
             newest_now = max((p.stem for p in model.glob("v[0-9][0-9][0-9][0-9].sc")), default=target)
             if target != newest_now and not (dest / "result.json").is_file() and not (out / model.name / ("request-" + target)).is_file():
                 raise RuntimeError("A newer model version superseded this waiting check")
-            result["result_sha256"] = canonical_hash(result)
+            result["result_sha256"] = canonical_hash({k: v for k, v in result.items() if k != "result_sha256"})
             generation_dir = dest / "generations" / generation
             generation_dir.parent.mkdir(parents=True, exist_ok=True)
             generation_dir.mkdir()
             os.replace(published_parts, generation_dir / "parts")
+            # Publish the checker result first.  Replay is an optional,
+            # append-only enrichment and must not hold the verdict hostage.
+            # result.json is itself atomic_json, so clients see either the
+            # complete pre-replay result or the complete final result.
+            if result["state"] in {"ready", "no_parts"} or not (dest / "result.json").is_file():
+                atomic_json(dest / "result.json", result)
+            else:
+                atomic_json(dest / "attempt.json", result)
+            replay_started = time.perf_counter()
+            replay_seconds = 0.0
+            for payload in part_payloads:
+                one_started = time.perf_counter()
+                part_dir = generation_dir / "parts" / payload["id"]
+                source_dir = process_sources.get(payload["id"])
+                if source_dir is not None:
+                    _publish_final_route_replay(source_dir, part_dir, payload, catalogue)
+                atomic_json(part_dir / "part.json", payload)
+                atomic_json(part_dir / "public.part.json", public_part(payload, False))
+                summary = next((row for row in result['parts'] if row['id'] == payload['id']), None)
+                if summary is not None:
+                    summary['process_ready'] = bool(payload.get('process', {}).get('available'))
+                    summary['replay_seconds'] = round(time.perf_counter() - one_started, 3)
+                    summary['calculation_seconds'] = round(
+                        summary['calculation_seconds'] + summary['replay_seconds'], 3)
+                    atomic_json(part_dir / 'summary.json', summary)
+                result['result_sha256'] = canonical_hash({k: v for k, v in result.items() if k != 'result_sha256'})
+                atomic_json(dest / ('result.json' if result['state'] in {'ready', 'no_parts'}
+                                    or not (dest / 'result.json').is_file() else 'attempt.json'), result)
+            replay_seconds = round(time.perf_counter() - replay_started, 3)
+            result["replay_seconds"] = replay_seconds
+            result["replay_pending"] = False
+            result["result_sha256"] = canonical_hash({k: v for k, v in result.items() if k != "result_sha256"})
             if result["state"] in {"ready", "no_parts"} or not (dest / "result.json").is_file():
                 atomic_json(dest / "result.json", result)
             else:

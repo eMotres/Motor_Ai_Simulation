@@ -283,6 +283,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                     triangles=None, pitch_mm=None, quadrature_seconds=8.):
     """Replay exactly the selected mill route on checker-derived target maps."""
     started = time.perf_counter()
+    phases = {}
+    phase_started = started
     box, stock, stock_mask = stock_geometry(part, result, model)
     original_box = box.copy()
     route, _ = _route(part)
@@ -622,6 +624,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     else:
         durations[durations == 0] = max(.001, durations[durations > 0].min()*.01)
     cumulative = np.r_[0., np.cumsum(durations)]/durations.sum()
+    phases['prepare_seconds'] = time.perf_counter()-phase_started
+    phase_started = time.perf_counter()
     for ordinal, (op, mapped) in enumerate(zip(payload['operations'], operation_maps)):
         source = route[ordinal]
         op['time_start_tick'] = 1+min(65533, int(cumulative[ordinal]*65533))
@@ -631,9 +635,11 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             if kind in ('drilling', 'threading'):
                 path = hole_paths(part, source, op)
                 span_ticks = max(1, op['time_end_tick']-op['time_start_tick'])
-                for index, point in enumerate(path):
-                    point['tick'] = int(op['time_start_tick']+
-                                        min(span_ticks-1, index*span_ticks//max(1, len(path))))
+                axial_points = [float(point['axial_mm']) for point in path]
+                axial_low, axial_high = (min(axial_points), max(axial_points)) if axial_points else (0., 1.)
+                for point in path:
+                    position = (float(point['axial_mm'])-axial_low)/max(axial_high-axial_low, 1e-12)
+                    point['tick'] = float(op['time_start_tick'] + position*span_ticks)
                 op['path'] = path
                 op['path_source'] = 'source-linked feature axis and process axial range'
                 op['volumetric_removal_supported'] = False
@@ -745,9 +751,11 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                 turning = turning_path(turn_part, turn_result, turn_source, op)
                 path = turning.get('path') or []
                 span_ticks = max(1, op['time_end_tick']-op['time_start_tick'])
-                for index, point in enumerate(path):
-                    point['tick'] = int(op['time_start_tick']+
-                                        min(span_ticks-1, index*span_ticks//max(1, len(path))))
+                axial_points = [float(point['axial_mm']) for point in path]
+                axial_low, axial_high = (min(axial_points), max(axial_points)) if axial_points else (0., 1.)
+                for point in path:
+                    position = (float(point['axial_mm'])-axial_low)/max(axial_high-axial_low, 1e-12)
+                    point['tick'] = float(op['time_start_tick'] + position*span_ticks)
                 op['path'] = path
                 op['turning_profile'] = {key: value for key, value in turning.items() if key != 'path'}
                 op['turning_profile']['radial_allowance_mm'] = turn_allowance
@@ -768,20 +776,26 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                             xyz = np.stack((xxw, yyw, np.full_like(xxw, zv)), axis=-1)
                             keep = turning_remaining_mask(xyz, axis, axis_origin,
                                                           axial_values, radius_values,
-                                                          allowance_mm=allowance)
+                                                          allowance_mm=allowance, internal=bool(turning.get('internal')))
                             new = initial[zi] & (removed[zi] == RETAINED) & ~keep
                             if not np.any(new):
                                 continue
                             axial_at = np.sum((xyz-axis_origin)*axis, axis=-1)
                             progress = np.clip((axial_at-min(axial_values)) /
                                                max(max(axial_values)-min(axial_values), 1e-9), 0., 1.)
-                            events = np.clip(op['time_start_tick']+
-                                             progress*(op['time_end_tick']-op['time_start_tick']),
-                                             1, 65534).astype(np.uint16)
+                            events = np.clip(np.ceil(op['time_start_tick']+
+                                             progress*(op['time_end_tick']-op['time_start_tick'])),
+                                             op['time_start_tick']+1, op['time_end_tick']-1).astype(np.uint16)
                             removed[zi][new] = events[new]
                             cut_cells += int(np.count_nonzero(new))
                             if target is not None:
                                 cut_target += int(np.count_nonzero(new & target[zi]))
+                        lo, hi = op['time_start_tick'], op['time_end_tick']
+                        affected = (removed >= lo) & (removed < hi)
+                        knots = _motion_clock(removed[affected], lo, hi)
+                        removed[affected] = _clock_ticks(removed[affected], lo, hi, knots)
+                        op['motion_clock'] = knots
+                        op['turning_profile']['clock'] = 'axial_contact_v1'
                         op['removed_cells'] = cut_cells
                         op['target_cells_removed'] = cut_target if target is not None else None
                         op['volumetric_removal_supported'] = True
@@ -952,6 +966,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
     # Check source-linked non-cutting assembly cylinders at timed full-path
     # poses and interpolated lead-ins/links. The helper reports time-budget and
     # missing-catalogue coverage explicitly instead of inferring dimensions.
+    phases['paths_and_removal_seconds'] = time.perf_counter()-phase_started
+    phase_started = time.perf_counter()
     remaining_contact_seconds = max(.1, 54.5 - (time.perf_counter()-started))
     contact_budget_per_operation = min(2., remaining_contact_seconds/max(1, len(route)))
     contact_input = [dict(op, catalogue_id=source.get('catalogue_id'))
@@ -1010,6 +1026,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                    'assembly geometry or path chronology needs review.'
                    if red_contacts and 'can be made' in checker_statement.lower() else
                    'Incomplete component, fixture or path sampling prevents an equivalent collision verdict.')}
+    phases['contacts_seconds'] = time.perf_counter()-phase_started
+    phase_started = time.perf_counter()
     removed[~initial] = np.uint16(0)
     remaining = initial & (removed == RETAINED)
     expected_grid_volume = float(np.count_nonzero(expected_keep)*pitch**3)
@@ -1199,6 +1217,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             volume['pass_claim_basis'] = ('Checker robust selected-route residual; raw and converged fixed-path '
                                           'volume checks; no deep gouge relative to the retained STEP triangle mesh or sampled red contact. '
                                           'Undeclared fixtures and link interpolation remain unverified.')
+    phases['volume_checks_seconds'] = time.perf_counter()-phase_started
+    phase_started = time.perf_counter()
     payload['stock'] = {'origin_mm': origin.tolist(), 'shape': shape.tolist(),
                         'pitch_mm': pitch, 'stock_shape': 'round' if is_round else 'box',
                         'time_quantum_ticks': 1,
@@ -1209,11 +1229,15 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         '0.1 mm for at most 250,000 cells on the original 0.2 mm stock grid; '
         'exact checker setup maps remain at their retained source pitch'
         if auto_refined else 'selected checker-grid resolution or explicit finer pitch')
+    phases['encode_seconds'] = time.perf_counter()-phase_started
+    payload['calculation']['phase_seconds'] = phases
     payload['calculation']['seconds'] = time.perf_counter()-started
     payload['calculation']['path_samples'] = int(sum(
         op.get('full_path_centres') or len(op.get('path') or [])
         for op in payload['operations']))
     payload['calculation']['over_one_minute'] = payload['calculation']['seconds'] > 60
-    if difference is None or difference >= 2 or (target_deep or 0):
+    if difference is None:
+        payload['limits'].append('Replay and checker have not been compared.')
+    elif difference >= 2 or (target_deep or 0):
         payload['limits'].append('Selected-route replay and checker differ by at least 2% or remove target cells; inspect Details.')
     return payload

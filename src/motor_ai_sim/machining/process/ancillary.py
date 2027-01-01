@@ -451,35 +451,8 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
     axial_vertices = relative @ axis
     axial_min = float(axial_vertices.min())
     axial_max = float(axial_vertices.max())
-    first = math.floor(axial_min / pitch)
-    last = math.floor(axial_max / pitch)
-    # Compute the maximum radius over each complete axial bin, not merely a
-    # cross-section at its centre. Clipping each triangle to the bin slab and
-    # checking the clipped polygon vertices catches narrow ridges between the
-    # displayed sample planes.
-    bin_centres = []
-    bin_maxima = []
-    edge_pairs = ((0, 1), (1, 2), (2, 0))
-    for axial_bin in range(first, last + 1):
-        slab_low, slab_high = axial_bin * pitch, (axial_bin + 1) * pitch
-        candidates = []
-        for triangle, levels in zip(relative, axial_vertices):
-            candidates.extend(triangle[(levels >= slab_low - 1e-10) &
-                                       (levels <= slab_high + 1e-10)])
-            for a, b in edge_pairs:
-                z0, z1 = float(levels[a]), float(levels[b])
-                if abs(z1 - z0) <= 1e-12:
-                    continue
-                for boundary in (slab_low, slab_high):
-                    if min(z0, z1) - 1e-10 <= boundary <= max(z0, z1) + 1e-10:
-                        fraction = min(1., max(0., (boundary - z0) / (z1 - z0)))
-                        candidates.append(triangle[a] + fraction * (triangle[b] - triangle[a]))
-        if not candidates:
-            continue
-        section = np.asarray(candidates, dtype=float)
-        radial = section - (section @ axis)[:, None] * axis
-        bin_centres.append((axial_bin + .5) * pitch)
-        bin_maxima.append(float(np.linalg.norm(radial, axis=1).max(initial=0.)))
+    from .turning import slab_profile
+    bin_centres, bin_maxima = slab_profile(relative, axial_vertices, axis, pitch)
     if not bin_centres:
         return {"path": [], "tool_provenance": provenance, "tool_missing": tool_missing,
                 "missing_reason": "Exact target mesh has no axial profile intersections."}
@@ -539,7 +512,7 @@ def turning_path(part: dict, result: dict, source: dict, op: dict) -> dict:
             "clearance_claim": "unverified_missing_tool_geometry" if tool_missing else "assembly_clearance_not_evaluated",
             "profile_pitch_mm": pitch,
             "profile_axial_interval_mm": profile_axial_interval,
-            "profile_source": profile_source,
+            "profile_source": profile_source, "internal": internal,
             "axis": axis.tolist(), "axis_source": (
                 "checker turning axis" if turning.get("axis") is not None else
                 "source operation side_up" if source.get("side_up") is not None else

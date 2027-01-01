@@ -1,3 +1,4 @@
+import { latheDisplayData, latheOrientation, createLatheChuck } from './processLathe';
 import { processMessage } from './processMessages';
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, FormControl, MenuItem, Paper, Select, Slider, Stack, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
@@ -15,11 +16,11 @@ import { correctAssumedViseSetups, reviewProcessContacts } from './processContac
 
 export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_tick?:number; tick?:number };
 export type ProcessOperation = {
-  id:string; index:number; name:string; stage:'rough'|'finish'|'other'; kind:string; setup_index:number; path_sample_start?:number;time_start_tick?:number;time_end_tick?:number;
+  id:string; index:number; name:string; stage:'rough'|'finish'|'other'; kind:string; setup_id?:string|null; setup_index:number; path_sample_start?:number;time_start_tick?:number;time_end_tick?:number;
   full_path_spec?:FullPathSpec;
   motion_clock?:Array<[number,number]>;
   frame:number[][]|null; axis_world?:number[]|null; path:ProcessPoint[];
-  turning_profile?:{axis?:number[];axis_origin_mm?:number[]};
+  turning_profile?:{axis?:number[];axis_origin_mm?:number[];clock?:string;internal?:boolean;chucking_reversed?:boolean};
   tool?:{name?:string;catalogue_id?:string;dimensions_mm?:Record<string,number|null>;assembly?:Record<string,unknown>;missing_dimensions?:string[]};
   cutting_minutes:number; total_minutes?:number|null; removed_cells?:number|null; removed_volume_mm3?:number|null; feed_mm_min?:number; unsupported_reason?:string;
 };
@@ -49,7 +50,9 @@ function disposeTree(root:THREE.Object3D){root.traverse(o=>{const m=o as THREE.M
 
 /** Replays the stored removal field and stored paths. It never synthesizes a path or a target shape. */
 export type MachiningViewerController = { seek:(fraction:number)=>void; getState:()=>{fraction:number;operationId:string|null;requestedTick:number;renderedTick:number|null;poseReady:boolean;setupReady:boolean} };
-export default function MachiningProcessViewer({data,t,onClose,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;onClose:()=>void;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
+export default function MachiningProcessViewer({data:sourceData,t,onClose,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;onClose:()=>void;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
+  const data=useMemo(()=>latheDisplayData(sourceData),[sourceData]);
+  const latheRef=useRef<THREE.Group|null>(null);
   const theme=useTheme();
   const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), trailRef=useRef<DrawnTrail|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
   const saved=useMemo(()=>readView(`machining.process.${memoryKey}`,decodeView),[memoryKey]);
@@ -74,11 +77,11 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   const cutoff=typeof op?.time_start_tick==='number'&&typeof op?.time_end_tick==='number'
     ? Math.floor(op.time_start_tick+(op.time_end_tick-op.time_start_tick+1)*fraction)-1
     : (offsets[data.operations.indexOf(op)]??0)+Math.floor((op?.path.length??0)*fraction)-1;
-  const rawTick=rawPoseTickForTimedRemoval(op?.motion_clock,op?.full_path_spec?.regeneration?.start_tick??NaN,op?.full_path_spec?.regeneration?.end_tick??NaN,cutoff);
+  const rawTick=rawPoseTickForTimedRemoval(op?.motion_clock,op?.full_path_spec?.regeneration?.start_tick??(op?.turning_profile?.clock?op.time_start_tick:NaN)??NaN,op?.full_path_spec?.regeneration?.end_tick??(op?.turning_profile?.clock?op.time_end_tick:NaN)??NaN,cutoff);
   const jawTop=useMemo(()=>jawTopAlongSpindle(data.setups.find(s=>s.index===op?.setup_index)),[data.setups,op?.setup_index]);
   const walk=op?.full_path_spec?.tip_map?rasterWalk(op.full_path_spec,fullTipMap,jawTop):undefined;
   const pathStamped=!!op?.path.length&&typeof (op.path[0].time_tick??op.path[0].tick)==='number';
-  const trailClock=walk?rasterRank(walk,rawTick):pathStamped?cutoff+1:fraction*(op?.path.length??0);
+  const trailClock=walk?rasterRank(walk,rawTick):pathStamped?(op?.turning_profile?.clock?rawTick:cutoff+1):fraction*(op?.path.length??0);
   const trailLevel=walk?Math.floor(trailClock/walk.levelSize):0;
   const visibleContact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
   const selectOp=(i:number)=>{setWhole(timeline.marks[Math.max(0,Math.min(timeline.entries.length-1,i))]??0);setPlaying(false);};
@@ -121,6 +124,8 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     const cutter=cutterRef.current;if(!cutter||!op)return;
     while(cutter.children.length){const child=cutter.children[0];cutter.remove(child);disposeTree(child);}
     cutter.add(createToolAssembly(op));
+    if(latheRef.current){sceneRef.current?.remove(latheRef.current);disposeTree(latheRef.current);latheRef.current=null;}
+    if(op.kind.startsWith('turning')){const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);const chuck=createLatheChuck(data,op,center);latheRef.current=chuck;sceneRef.current?.add(chuck);}
     requestSceneDraw.current();
   },[op,removal]);
   useEffect(()=>{
@@ -150,12 +155,14 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     fixtureGroups.current.forEach((group,index)=>{group.visible=index===(op?.setup_index??0);});
     const turning=!!op?.kind.startsWith('turning');
     const setup=data.setups.find(s=>s.index===op?.setup_index);
-    const target=setupOrientation(setup?.frame??op?.frame??null,setup?.axis??op?.axis_world,turning);
-    if(sceneRootRef.current){const prior=opIndex>0?timeline.entries[opIndex-1]:undefined;const previousSetup=data.setups.find(s=>s.index===prior?.setup_index);const previous=setupOrientation(previousSetup?.frame??prior?.frame??null,previousSetup?.axis??prior?.axis_world,!!prior?.kind.startsWith('turning'));sceneRootRef.current.quaternion.copy(previous).slerp(target,position.turn);const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);if(tableRef.current)placeTableForSetup(tableRef.current,center,new THREE.Vector3(...shape.map(v=>v*(data.stock.pitch_mm??0)) as [number,number,number]),sceneRootRef.current.quaternion,fixtureGroups.current.get(op?.setup_index??-1));}
+    const target=turning&&op?latheOrientation(op):setupOrientation(setup?.frame??op?.frame??null,setup?.axis??op?.axis_world,turning);
+    if(tableRef.current)tableRef.current.visible=!turning;
+    if(latheRef.current){latheRef.current.visible=turning&&position.turn>=1;latheRef.current.rotation.x=fraction*Math.PI*24*(op?new THREE.Vector3().fromArray(op.turning_profile?.axis??[0,0,1]).applyQuaternion(target).x:1);}
+    if(sceneRootRef.current){const prior=opIndex>0?timeline.entries[opIndex-1]:undefined;const previousSetup=data.setups.find(s=>s.index===prior?.setup_index);const previous=prior?.kind.startsWith('turning')?latheOrientation(prior):setupOrientation(previousSetup?.frame??prior?.frame??null,previousSetup?.axis??prior?.axis_world,false);sceneRootRef.current.quaternion.copy(previous).slerp(target,position.turn);const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);if(tableRef.current)placeTableForSetup(tableRef.current,center,new THREE.Vector3(...shape.map(v=>v*(data.stock.pitch_mm??0)) as [number,number,number]),sceneRootRef.current.quaternion,fixtureGroups.current.get(op?.setup_index??-1));}
     const contact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
     if(markerRef.current){markerRef.current.visible=!!contact;if(contact?.point_mm){const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);markerRef.current.position.fromArray(contact.point_mm).sub(center).applyQuaternion(target).add(center);}}
     if(cutterRef.current)cutterRef.current.visible=!!op?.path.length&&position.turn>=1;
-    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick,jawTop);const p=full??pointAtRouteTick(op.path,cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
+    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick,jawTop);const p=full??pointAtRouteTick(op.path,op.turning_profile?.clock?rawPoseTickForTimedRemoval(op.motion_clock,op.time_start_tick??0,op.time_end_tick??1,cutoff):cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
     if(stockPivotRef.current){
       const pivot=stockPivotRef.current,center=new THREE.Vector3().fromArray(pivot.userData.center);
       if(op?.kind.startsWith('turning')){
@@ -163,7 +170,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
         const axisOrigin=op.turning_profile?.axis_origin_mm,axisPoint=axisOrigin?new THREE.Vector3().fromArray(axisOrigin):center.clone();
         axisPoint.addScaledVector(axis,center.clone().sub(axisPoint).dot(axis));
         pivot.position.copy(axisPoint).sub(center);stockRef.current?.position.copy(center).sub(axisPoint);
-        pivot.quaternion.setFromAxisAngle(axis,fraction*Math.PI*2);
+        pivot.quaternion.setFromAxisAngle(axis,fraction*Math.PI*24);
       }else{pivot.position.set(0,0,0);pivot.rotation.set(0,0,0);stockRef.current?.position.set(0,0,0);}
     }
     requestSceneDraw.current();
@@ -192,12 +199,13 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     <Box component="details" sx={{mt:1}}><Box component="summary" sx={{cursor:'pointer'}}>{t('machining.processDetails')}</Box>
       <Typography>{t('machining.notNc')}</Typography>
       {decodeFailed&&<Alert severity="error" sx={{my:.5}}>{t('machining.stockUnavailable')}</Alert>}
+      {op?.kind.startsWith('turning')&&<Alert severity="warning">{t('machining.latheAssumptions')}</Alert>}
       {noSafeGrip&&<Alert severity="error" sx={{my:.5}}>{t('machining.workholdingNoSafeGrip')}</Alert>}
       {Number.isFinite(data.workholding?.base_volume_mm3)&&data.workholding!.base_volume_mm3!>0&&<Alert severity="warning" sx={{my:.5}}>{Number.isFinite(data.workholding?.extra_minutes_estimate)?t('machining.workholdingBase',{volume:data.workholding!.base_volume_mm3!.toFixed(1),minutes:data.workholding!.extra_minutes_estimate!.toFixed(1)}):t('machining.workholdingEstimateUnavailable',{volume:data.workholding!.base_volume_mm3!.toFixed(1)})}</Alert>}
       {Number.isFinite(data.workholding?.assumed_stock_extension_mm)&&Number.isFinite(data.workholding?.assumed_support_depth_below_target_mm)&&<Typography variant="body2" sx={{my:.5}}>{t('machining.workholdingAssumedDimensions',{extension:data.workholding!.assumed_stock_extension_mm!.toFixed(1),depth:data.workholding!.assumed_support_depth_below_target_mm!.toFixed(1)})}</Typography>}
       {!!activeSetup?.fixtures?.some(fixture=>fixture.soft_jaw_cutout&&!fixture.no_safe_grip)&&<Alert severity="warning" sx={{my:.5}}>{t('machining.softJawsAssumed')}</Alert>}
       {op&&!op.path.length&&<Alert severity="error" sx={{my:.5}}>{t('machining.operationPathUnavailable')}</Alert>}
-      {data.limits.map((x,i)=><Alert severity="warning" key={`limit-${i}`} sx={{my:.5}}>{processMessage(x,t)}</Alert>)}
+      {data.limits.map((x,i)=><Alert severity="warning" key={`limit-${i}`} sx={{my:.5}}>{processMessage(x,t,data.verdict.agrees)}</Alert>)}
       {data.calculation.collision_report_limit_reached&&<Alert severity="warning" sx={{my:.5}}>{t('machining.collisionReportLimited')}</Alert>}
       {data.verdict.agrees===false&&<Alert severity="error" sx={{my:.5}}>{t('machining.collisionDisagreement')}</Alert>}
       {!data.verdict.agrees&&data.verdict.agrees!==false&&<Alert severity="warning" sx={{my:.5}}>{t('machining.collisionUnknown')}</Alert>}
@@ -206,7 +214,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       {op&&!op.kind.startsWith('turning')&&finite(op.tool?.dimensions_mm?.cutting_diameter)>0&&finite(op.tool?.dimensions_mm?.cutting_length)<=0&&<Alert severity="warning" sx={{my:.5}}>{t('machining.cuttingLengthUnavailable')}</Alert>}
       {op&&!op.kind.startsWith('turning')&&finite(op.tool?.dimensions_mm?.shank_diameter)<=0&&<Alert severity="warning" sx={{my:.5}}>{t('machining.shankDiameterUnavailable')}</Alert>}
       {op&&/drill/i.test(`${op.kind} ${op.tool?.name??''}`)&&!finite(op.tool?.dimensions_mm?.point_angle_deg)&&<Alert severity="warning" sx={{my:.5}}>{t('machining.drillPointAssumed')}</Alert>}
-      {op?.kind.startsWith('turning')&&(()=>{const d=object(object(object(op.tool?.assembly).insert).dimensions_mm);return !(finite(d.length)>0&&finite(d.width)>0&&finite(d.thickness)>0);})()&&<Alert severity="warning" sx={{my:.5}}>{t('machining.insertUnavailable')}</Alert>}
+      {op?.kind.startsWith('turning')&&!!cutterRef.current?.children[0]?.userData.insertUnavailable&&<Alert severity="warning" sx={{my:.5}}>{t('machining.insertUnavailable')}</Alert>}
       {op?.tool?.assembly&&<Alert severity="warning" sx={{my:.5}}>{t('machining.displayExtentAssumed')}</Alert>}
       {!!displaySetups.find(s=>s.index===op?.setup_index)?.fixtures?.length&&<Typography>{t('machining.clampsAssumed')}</Typography>}
       {op?.tool?.assembly&&<><Alert severity="warning" sx={{my:.5}}>{t('machining.assemblyDimensions',{collet:componentLabel('collet'),nut:componentLabel('nut'),holder:componentLabel('holder'),nose:componentLabel('spindle_nose')})}</Alert><Typography>{t('machining.assemblyPositionNote')}</Typography>{Object.entries(op.tool.assembly).map(([name,value])=>{const part=object(value);return part.standard||part.source_url?<Typography key={name}>{t(`machining.component_${name}`)}: {String(part.standard??'')} {typeof part.source_url==='string'&&<a href={String(part.source_url)} target="_blank" rel="noreferrer">{t('machining.standardSource')}</a>}</Typography>:null;})}{finite(op.tool.dimensions_mm?.neck_diameter)>0&&finite(op.tool.dimensions_mm?.reach)<=0&&<Typography>{t('machining.neckLengthMissing')}</Typography>}</>}

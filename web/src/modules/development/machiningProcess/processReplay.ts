@@ -206,7 +206,8 @@ export function createIncrementalRemovalSurface(removal: Uint16Array|Uint32Array
           const ta=plane>0?removal[low]:retained,tb=plane<dims[axis]?removal[high]:retained;
           const a=plane>0&&(ta===retained||(ta>=firstTick&&ta>cutoff)),b=plane<dims[axis]&&(tb===retained||(tb>=firstTick&&tb>cutoff));
           const removed=a?tb:ta,fresh=removed>=freshStart&&removed<=freshEnd&&removed<=cutoff;
-          mask[i+width*j]=a===b?0:a?(fresh?2:1):(fresh?-2:-1);
+          const raw=a?(plane>=dims[axis]||tb<firstTick):(plane<=0||ta<firstTick),shade=raw?3:fresh?2:1;
+          mask[i+width*j]=a===b?0:a?shade:-shade;
         }
         for(let j=0;j<height;j++)for(let i=0;i<width;){
           const sign=mask[i+width*j];if(!sign){i++;continue;}
@@ -217,7 +218,7 @@ export function createIncrementalRemovalSurface(removal: Uint16Array|Uint32Array
           p[u]=p3[u]=starts[u]+i;p1[u]=p2[u]=starts[u]+i+run;
           p[v]=p1[v]=starts[v]+j;p2[v]=p3[v]=starts[v]+j+rows;
           const corners=sign>0?[p,p1,p2,p,p2,p3]:[p,p3,p2,p,p2,p1],normal=[0,0,0];normal[axis]=sign>0?1:-1;
-          for(const c of corners){positions.push(origin[0]+c[0]*pitch,origin[1]+c[1]*pitch,origin[2]+c[2]*pitch);normals.push(normal[0],normal[1],normal[2]);colors.push(Math.abs(sign)===2?.76:1,Math.abs(sign)===2?.86:1,1);}
+          for(const c of corners){positions.push(origin[0]+c[0]*pitch,origin[1]+c[1]*pitch,origin[2]+c[2]*pitch);normals.push(normal[0],normal[1],normal[2]);const kind=Math.abs(sign);/* raw skin of the blank, just cut, cut before */colors.push(kind===3?.84:kind===2?.76:1,kind===3?.66:kind===2?.86:1,kind===3?.42:1);}
           i+=run;
         }
       }

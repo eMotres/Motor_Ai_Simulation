@@ -221,13 +221,21 @@ def build_process(part: dict, result: dict, setups: list[dict], model: dict,
                   catalogue: dict, rates: dict, *, triangles=None, pitch_mm: float | None = None) -> dict:
     """Build animation metadata from the already chosen route and tool evidence.
 
-    ``triangles`` is accepted for callers that retain display-mesh evidence.
-    It is intentionally not promoted to checker-height provenance or used to
-    claim material-removal equivalence.
+    Exact engine STEP triangles are used by the numerical producer only when
+    live checker grids are also supplied. Without those grids this remains a
+    metadata-only record, including for callers with display triangles.
     """
     started = time.perf_counter()
     route, route_id = _route(part)
     setup_rows = list(result.get("setups") or setups or [])
+    # The fresh check may retain fewer setups than the selected source route.
+    # Keep source frames for those operations; fields.py reconstructs their
+    # checker raster from the same exact STEP triangles when needed.
+    known_setup_ids = {row.get("id") for row in setup_rows}
+    for row in part.get("setups") or []:
+        if row.get("id") not in known_setup_ids:
+            setup_rows.append(row)
+            known_setup_ids.add(row.get("id"))
     operations = []
     global_index = 0
     for ordinal, source in enumerate(route):
@@ -293,12 +301,11 @@ def build_process(part: dict, result: dict, setups: list[dict], model: dict,
                     "notes": ["No collision sweep was calculated because no executable path or complete fixture model is stored."]},
         "limits": limits,
     }
-    # The numerical sweep is isolated so it can be independently reviewed.
-    # Keep metadata available if a local/older checkout does not yet include it.
-    try:
-        from .simulation import populate_replay
-    except ImportError:
-        populate_replay = None
+    # A numerical claim requires retained checker fields and exact geometry.
+    # The old simulation module remains available only through its legacy API.
+    populate_replay = None
+    if has_live_grids and triangles is not None and len(triangles):
+        from .fields import populate_replay
     if populate_replay is not None:
         updated = populate_replay(payload, part, result, setups, model, catalogue,
                                   rates, triangles=triangles, pitch_mm=pitch_mm)

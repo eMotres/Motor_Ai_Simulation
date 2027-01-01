@@ -1,3 +1,6 @@
+/** Multiples of the normal playback, which shows the whole process in about 45 seconds. */
+export const PLAYBACK_SPEEDS:readonly number[]=[0.5,1,2,4,8,16];
+
 export type TimedOperation = { setup_index:number; cutting_minutes:number; total_minutes?:number|null; removed_cells?:number|null; removed_volume_mm3?:number|null };
 
 export function playableOperations<T extends TimedOperation>(operations:readonly T[]):T[] {

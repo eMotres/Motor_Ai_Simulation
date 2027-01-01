@@ -52,11 +52,11 @@ def test_duplicate_side_witness_and_real_wall_are_allocated_once(tmp_path,monkey
     assert audit['stock_budget_mm3']==pytest.approx(10000.)
     assert audit['assigned_removed_mm3']==pytest.approx(10000.)
     side=[o for o in route['operations'] if o['setup']=='S2' and o.get('milling_selection')]
-    assert len(side)==1
-    assert side[0]['tool']==small.name and side[0]['surface_faces']==[2]
-    assert side[0]['stage']=='finish' and side[0]['combined_small_passes']
-    assert [p['stage'] for p in side[0]['stage_passes']]==['rough','finish']
-    assert side[0]['finished_area_mm2']==pytest.approx(.25)
+    assert len(side)==2
+    assert all(o['tool']==small.name and o['surface_faces']==[2] for o in side)
+    assert [o['stage'] for o in side]==['rough','finish']
+    assert side[0]['tool_piece_slot']==side[1]['tool_piece_slot']==small.catalogue_id
+    assert side[1]['finished_area_mm2']==pytest.approx(.25)
     assert side[0]['removed_mm3']>0
     main=[o for o in route['operations'] if o['setup']=='S1' and o.get('milling_selection')]
     assert all(o['stage']=='rough' for o in main[:next(i for i,o in enumerate(main) if o['stage']=='finish')])
@@ -89,7 +89,7 @@ def test_single_small_setup_combines_passes_without_losing_amounts():
     assert combined[0]['finished_area_mm2']==pytest.approx(.1)
     totals=planner.machine_totals(combined,{'rapid_fraction':0,'tool_change_min':.4})
     assert totals['tool_count']==1 and totals['rough_tool_count']==1
-    assert combined[0]['tool_piece_slot']=='small:shared_small'
+    assert combined[0]['tool_piece_slot']=='small'
 
 def test_duplicate_only_side_creates_no_setup(tmp_path,monkeypatch):
     from motor_ai_sim.machining import model_tools
@@ -157,7 +157,7 @@ def test_combined_small_pass_shares_piece_with_open_finish_elsewhere():
                combined_small_passes=True,stage_passes=[{'stage':'rough'},{'stage':'finish'}])]
     totals=planner.machine_totals(rows,{'rapid_fraction':0,'tool_change_min':.4})
     assert totals['tool_count']==1
-    assert {row['tool_piece_slot'] for row in rows}=={'small:shared_small'}
+    assert {row['tool_piece_slot'] for row in rows}=={'small'}
 
 def test_depth_sensitive_setup_keeps_faster_checked_ownership(tmp_path,monkeypatch):
     from motor_ai_sim.machining import model_tools

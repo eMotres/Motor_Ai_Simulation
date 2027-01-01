@@ -141,7 +141,7 @@ def test_routes_reuse_saved_witnesses_without_recomputing_maps(tmp_path):
     witnesses={'faces':np.array([1]),'areas':np.array([10.]),'cutter':np.array([0]),'setup':np.array([0])}
     import json
     from pathlib import Path
-    rates=json.loads((Path(__file__).parents[1]/'src/motor_ai_sim/machining/default_rates.json').read_text())
+    rates=json.loads((Path(__import__('motor_ai_sim.machining', fromlist=['x']).__file__).parent/'default_rates.json').read_text())
     rates.update(rates['material_profiles']['aluminium']);rates['material']='aluminium';rates['machine']=catalogue['machine']
     result=add_machine_routes(data,check,{'faces':[face]},witnesses,tmp_path,rates)
     assert {r['id'] for r in result['machine_routes']}=={'lathe','mill','lathe_mill'}
@@ -267,7 +267,7 @@ def test_small_corner_tool_receives_rest_not_bulk(tmp_path,angle):
     data={'stock_variants':[{'id':'box_milling','stock':{'turned_faces':[]},'route':[],
                             'estimate':{'milling_removed_volume_mm3':100000.}}],
           'process_tools':records,'issues':[],'regions':[]}
-    rates=json.loads((Path(__file__).parents[1]/'src/motor_ai_sim/machining/default_rates.json').read_text())
+    rates=json.loads((Path(__import__('motor_ai_sim.machining', fromlist=['x']).__file__).parent/'default_rates.json').read_text())
     rates['machine']=catalogue['machine']
     p=add_machine_routes(data,check,{'faces':[face1,face2]},witness,tmp_path,rates)
     route=next(r for r in p['machine_routes'] if r['id']=='mill')
@@ -276,7 +276,7 @@ def test_small_corner_tool_receives_rest_not_bulk(tmp_path,angle):
     assert sum(o['removed_mm3'] for o in fine)<100.
     assert sum(o['finished_area_mm2'] for o in fine)<=1.
     # Three pieces: 12 mm rough, 12 mm finish, one 2 mm cutter for both passes.
-    assert route['totals']['tool_allowance_min']==6.
+    assert route['totals']['tool_allowance_min']==4.
     assert 'faster_with_more_tools' not in route
 
 

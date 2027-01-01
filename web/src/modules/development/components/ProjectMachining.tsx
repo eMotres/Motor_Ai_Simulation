@@ -10,7 +10,7 @@ import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { openingCadModel } from '../../../components/model3d/cadViewState';
 import { machiningText } from '../machiningText';
-import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, routeToolBreakdown, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
+import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
 export interface MachiningPartSummary {
   id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_known?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
@@ -132,11 +132,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const rememberedRoute = routePick.key === routeMemory ? routePick.id : readView(routeMemory,v=>typeof v==='string'?v:null);
   const activeRoute = chooseMachineRoute(visibleRecord?.machine_routes ?? [], rememberedRoute, visibleRecord?.selected_machine_route);
   const displayedRoute = activeRoute ?? visibleRecord?.machine_routes?.find(r=>r.id==='mill');
-  const displayedToolBreakdown = displayedRoute ? routeToolBreakdown(displayedRoute) : null;
-  const roughPieceSlots = new Set(displayedRoute?.operations.flatMap(op =>
-    op.stage === 'rough' ? op.tool_slots ?? (op.tool_piece_slot ? [op.tool_piece_slot] : []) : []) ?? []);
-  const sharedPieceCount = displayedRoute ? new Set(displayedRoute.operations.flatMap(op =>
-    op.stage === 'finish' ? (op.tool_slots ?? (op.tool_piece_slot ? [op.tool_piece_slot] : [])).filter(slot => roughPieceSlots.has(slot)) : [])).size : 0;
+  const physicalPieceCount = Math.max(0, (displayedRoute?.totals.physical_piece_slots?.length ?? displayedRoute?.totals.tool_count ?? 0) - (displayedRoute?.unknown_tool_count ?? 0));
   const activeOperations = displayedRoute?.operations ?? visibleRecord?.route ?? [];
   const pickRoute = (id:string) => {setRoutePick({key:routeMemory,id});writeView(routeMemory,id);setSelectedOp(null);setSelectedIssue(null);};
   const routeScene = useMemo(() => {
@@ -304,7 +300,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         </Stack>
         {smallCutterLines(visibleRecord.small_cutter_explanations ?? [], t).map((line, index) => <Typography key={index}>{line}</Typography>)}
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
-          <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:`${displayedRoute.totals.tool_count}${displayedRoute.unknown_tool_count ? '+?' : ''}${displayedToolBreakdown?.rough !== undefined && displayedToolBreakdown.finish !== undefined ? ` (${t('machining.rough')}: ${Math.max(0, displayedToolBreakdown.rough - sharedPieceCount)}, ${t('machining.finish')}: ${Math.max(0, displayedToolBreakdown.finish - sharedPieceCount)}${sharedPieceCount ? `, ${t('machining.shared')}: ${sharedPieceCount}` : ''})` : ''}`}) : t('machining.noResult')}</Typography>
+          <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:`${physicalPieceCount}${displayedRoute.unknown_tool_count ? '+?' : ''}`}) : t('machining.noResult')}</Typography>
           {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}
         </Stack>
         {!!model?.common_cutters?.length && <Box sx={{ mt: 1 }}>

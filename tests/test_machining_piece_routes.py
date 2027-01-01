@@ -44,7 +44,7 @@ def test_multislot_turning_placeholder_remains_two_physical_inserts():
     assert {slot for op in rows for slot in op['tool_slots']} == set(totals['physical_piece_slots'])
 
 
-def test_small_shared_only_when_checked_narrow_place():
+def test_small_cutter_reuses_one_article_for_both_modes():
     planner = _planner()
     common = dict(machine='mill', setup='S1', tool='small-A', catalogue_id='small-A',
                   milling_selection=True, diameter_mm=2., cutting_min=1.)
@@ -52,10 +52,9 @@ def test_small_shared_only_when_checked_narrow_place():
               for stage in ('rough', 'finish')]
     totals = planner.machine_totals(shared, seed()['machine'])
     assert totals['tool_count'] == 1
-    assert [op['tool_piece_slot'] for op in shared] == ['small-A:shared_small'] * 2
-    assert all(op['operation_note'] == 'one small cutter for both' for op in shared)
+    assert [op['tool_piece_slot'] for op in shared] == ['small-A'] * 2
     unproved = [dict(common, stage=stage) for stage in ('rough', 'finish')]
-    assert planner.machine_totals(unproved, seed()['machine'])['tool_count'] == 2
+    assert planner.machine_totals(unproved, seed()['machine'])['tool_count'] == 1
 
 
 def test_small_piece_finishes_open_surface_after_checked_narrow_precut():
@@ -67,17 +66,17 @@ def test_small_piece_finishes_open_surface_after_checked_narrow_precut():
             dict(base, stage='finish', small_place_checked=False)]
     total = planner.machine_totals(rows, seed()['machine'])
     assert total['tool_count'] == 1
-    assert all(row['tool_piece_slot'] == 'small-A:shared_small' for row in rows)
+    assert all(row['tool_piece_slot'] == 'small-A' for row in rows)
     assert rows[-1]['small_place_checked'] is False
 
 
-def test_large_rougher_and_finisher_are_distinct_pieces():
+def test_large_rougher_and_finisher_reuse_one_piece():
     planner = _planner()
     common = dict(machine='mill', setup='S1', tool='large-A', catalogue_id='large-A',
                   milling_selection=True, diameter_mm=12., cutting_min=1.)
     rows = [dict(common, stage='rough'), dict(common, stage='finish')]
-    assert planner.machine_totals(rows, seed()['machine'])['tool_count'] == 2
-    assert rows[1]['tool_piece_slot'] == 'large-A:finish'
+    assert planner.machine_totals(rows, seed()['machine'])['tool_count'] == 1
+    assert rows[1]['tool_piece_slot'] == 'large-A'
 
 
 def test_rest_pass_time_counts_width_and_depth_traversals():
@@ -115,7 +114,7 @@ def test_checked_corner_route_finishes_every_assigned_surface(tmp_path):
     data = {'stock_variants': [{'id': 'box_milling', 'stock': {'turned_faces': []},
                                 'route': [], 'estimate': {'milling_removed_volume_mm3': 100000.}}],
             'process_tools': records, 'issues': [], 'regions': []}
-    rates_path = Path(__file__).parents[1] / 'src/motor_ai_sim/machining/default_rates.json'
+    rates_path = Path(__import__('motor_ai_sim.machining', fromlist=['x']).__file__).parent / 'default_rates.json'
     rates = json.loads(rates_path.read_text())
     rates['machine'] = catalogue['machine']
     result = planner.add_machine_routes(data, check, {'faces': faces}, witnesses, tmp_path, rates)

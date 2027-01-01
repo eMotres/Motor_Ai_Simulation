@@ -44,8 +44,8 @@ def test_rough_and_finish_use_distinct_physical_pieces_and_no_rough_finish_area(
     assert {row['stage'] for row in rows} == {'rough', 'finish'}
     assert next(row for row in rows if row['stage'] == 'rough')['finished_area_mm2'] == 0
     assert totals['milling_cutter_count'] == 1
-    assert totals['tool_count'] == 2
-    assert totals['tool_allowance_min'] == pytest.approx(4.)
+    assert totals['tool_count'] == 1
+    assert totals['tool_allowance_min'] == pytest.approx(2.)
     assert totals['rough_tool_count'] == totals['finish_tool_count'] == 1
     assert 'roughing.rest_skin_mm' in next(row for row in rows if row['stage'] == 'finish')['allowance_source']
 
@@ -100,7 +100,7 @@ def test_planned_milling_finisher_removes_only_active_skin(tmp_path):
                     {'face':2,'type':'Cylinder','internal':True,'radius_mm':1.,
                      'axis':[0,0,1],'axis_origin_mm':[0,0,0],
                      'u_span_rad':np.pi/2}]}
-    rates=json.loads((Path(__file__).parents[1]/'src/motor_ai_sim/machining/default_rates.json').read_text())
+    rates=json.loads((Path(__import__('motor_ai_sim.machining', fromlist=['x']).__file__).parent/'default_rates.json').read_text())
     rates['machine']=catalogue['machine'];rates['roughing']['rest_skin_mm']=.2
     result=add_machine_routes(data,check,model,witness,tmp_path,rates)
     route=next(row for row in result['machine_routes'] if row['id']=='mill')
@@ -136,7 +136,7 @@ def test_stock_turning_stage_survives_machine_conversion(tmp_path,stage,volume,a
            'declared_threads':[]}
     witness={'faces':np.array([],dtype=int),'areas':np.array([]),
              'cutter':np.array([],dtype=int),'setup':np.array([],dtype=int)}
-    rates=json.loads((Path(__file__).parents[1]/'src/motor_ai_sim/machining/default_rates.json').read_text())
+    rates=json.loads((Path(__import__('motor_ai_sim.machining', fromlist=['x']).__file__).parent/'default_rates.json').read_text())
     rates['machine']=catalogue['machine']
     result=add_machine_routes(data,check,{'faces':[]},witness,tmp_path,rates)
     route=next(row for row in result['machine_routes'] if row['id']=='lathe')

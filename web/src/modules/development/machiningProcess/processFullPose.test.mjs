@@ -8,6 +8,7 @@ import ts from 'typescript';
 const require=createRequire(import.meta.url),previous=require.extensions['.ts'];
 require.extensions['.ts']=(module,filename)=>module._compile(ts.transpileModule(readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
 const {decodeFullTipMap,fullRasterPosition,componentContactColor}=require('./processReplay.ts');
+const walkFunctions=require('./processReplay.ts');
 if(previous)require.extensions['.ts']=previous;else delete require.extensions['.ts'];
 
 const encoded=(values,extra={})=>({encoding:'zlib+float32le',shape:[2,2],frame:[[0,1,0],[-1,0,0],[0,0,1]],origin_mm:[10,20],pitch_mm:1,top_mm:5,bottom_mm:0,data_base64:deflateSync(Buffer.from(new Float32Array(values).buffer)).toString('base64'),...extra});
@@ -62,4 +63,14 @@ test('red assembly witnesses take priority over yellow fixtures regardless of or
   assert.equal(componentContactColor([yellow],'A','holder'),'#f59e0b');
   assert.equal(componentContactColor([red],'B','holder'),undefined);
   assert.equal(componentContactColor([red],'A','nut'),undefined);
+});
+
+test('the cutter never goes down into the jaws, a bore inside the part stays reachable',()=>{
+  const {cellsOverJaws,rasterWalk}=walkFunctions;
+  const size=5,values=new Float32Array(size*size).fill(4);for(let i=0;i<size;i++)for(const cell of [i,(size-1)*size+i,i*size,i*size+size-1])values[cell]=-1000;values[12]=-3;
+  const map={values,rows:size,cols:size,frame:[1,0,0,0,1,0,0,0,1],origin:[0,0],pitch:1,top:5,bottom:-4};
+  const over=cellsOverJaws(map,-2);assert.equal(over[0],1);assert.equal(over[12],0);
+  const walk=rasterWalk({regeneration:{stage:'finish',start_tick:0,end_tick:50},primary_rows:[0,1,2,3,4],cleanup_rows:[],safe_link_height_mm:9,step_down_mm:null,order_span:50},map,-2);
+  assert.equal(walk.pointAt(25).z,9);
+  assert.equal(walk.pointAt(25+12).z,-3);
 });

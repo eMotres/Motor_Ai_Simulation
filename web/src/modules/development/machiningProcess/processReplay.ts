@@ -59,14 +59,23 @@ export async function decodeFullTipMap(spec: FullPathSpec, maxBytes = 80_000_000
 }
 
 /** One operation's raster, checked once: the tip position for every rank of the producer's clock. */
-export type RasterWalk = { start:number; end:number; span:number; levelSize:number; rowSize:number; pointAt:(rank:number)=>{x:number;y:number;z:number;cutting:boolean} };
-const rasterWalks=new WeakMap<DecodedFullTipMap,{spec:FullPathSpec;walk:RasterWalk|undefined}>();
-export function rasterWalk(spec: FullPathSpec, map: DecodedFullTipMap|undefined): RasterWalk|undefined {
+export type RasterWalk = { start:number; end:number; span:number; levelSize:number; rowSize:number; rowSpacing:number; primaryRows:number; pointAt:(rank:number)=>{x:number;y:number;z:number;cutting:boolean} };
+const rasterWalks=new WeakMap<DecodedFullTipMap,{spec:FullPathSpec;jawTop:number|undefined;walk:RasterWalk|undefined}>();
+export function rasterWalk(spec: FullPathSpec, map: DecodedFullTipMap|undefined, jawTop?:number): RasterWalk|undefined {
   if(!map)return undefined;
-  const known=rasterWalks.get(map);if(known&&known.spec===spec)return known.walk;
-  const walk=prepareRasterWalk(spec,map);rasterWalks.set(map,{spec,walk});return walk;
+  const known=rasterWalks.get(map);if(known&&known.spec===spec&&known.jawTop===jawTop)return known.walk;
+  const walk=prepareRasterWalk(spec,map,jawTop);rasterWalks.set(map,{spec,jawTop,walk});return walk;
 }
-function prepareRasterWalk(spec: FullPathSpec, map: DecodedFullTipMap): RasterWalk|undefined {
+/** Cells around the part where the tip would go below the top of the jaws. Bores inside the part are not among them. */
+export function cellsOverJaws(map:DecodedFullTipMap,jawTop:number):Uint8Array {
+  const {rows,cols,values}=map,over=new Uint8Array(rows*cols),queue:number[]=[];
+  const visit=(cell:number)=>{if(!over[cell]&&values[cell]<jawTop-.01){over[cell]=1;queue.push(cell);}};
+  for(let c=0;c<cols;c++){visit(c);visit((rows-1)*cols+c);}
+  for(let y=0;y<rows;y++){visit(y*cols);visit(y*cols+cols-1);}
+  while(queue.length){const cell=queue.pop()!,c=cell%cols,y=(cell-c)/cols;if(c>0)visit(cell-1);if(c<cols-1)visit(cell+1);if(y>0)visit(cell-cols);if(y<rows-1)visit(cell+cols);}
+  return over;
+}
+function prepareRasterWalk(spec: FullPathSpec, map: DecodedFullTipMap, jawTop?:number): RasterWalk|undefined {
   const safe=Number.isFinite(spec.safe_link_height_mm)?spec.safe_link_height_mm!:map.top;
   const regen=spec.regeneration??{}, start=Number(regen.start_tick), end=Number(regen.end_tick);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return undefined;
@@ -79,7 +88,8 @@ function prepareRasterWalk(spec: FullPathSpec, map: DecodedFullTipMap): RasterWa
   if(!Number.isSafeInteger(span)||span<1)return undefined;
   const visit=[...(spec.primary_rows??[]),...(spec.cleanup_rows??[])];
   if(visit.length!==map.rows||new Set(visit).size!==map.rows||visit.some(row=>!Number.isInteger(row)||row<0||row>=map.rows))return undefined;
-  const a=map.frame;
+  const a=map.frame,nothingBelow=map.bottom-20;
+  const over=jawTop!==undefined&&Number.isFinite(jawTop)?cellsOverJaws(map,jawTop):undefined;
   const finiteTip=(r:number,c:number)=>{const v=map.values[r*map.cols+c];return Number.isFinite(v)?v:map.top+1000;};
   const pointAt=(wanted:number)=>{
     const rank=Math.max(0,Math.min(span-1,Math.floor(wanted))),cell=rank%n;
@@ -89,19 +99,20 @@ function prepareRasterWalk(spec: FullPathSpec, map: DecodedFullTipMap): RasterWa
     else if(rank<n){let lo=Infinity,hi=-Infinity;
       for(let y=Math.max(0,row-1);y<=Math.min(map.rows-1,row+1);y++)for(let x=Math.max(0,col-1);x<=Math.min(map.cols-1,col+1);x++){const v=finiteTip(y,x);lo=Math.min(lo,v);hi=Math.max(hi,v);}cutting=cutting&&hi-lo>map.pitch/2;
     }
+    if(z<nothingBelow||over?.[row*map.cols+col]&&z<jawTop!-.01)cutting=false;
     if(!cutting)z=safe;
     const x=map.origin[0]+col*map.pitch,y=map.origin[1]+row*map.pitch;
     return {x:a[0]*x+a[3]*y+a[6]*z,y:a[1]*x+a[4]*y+a[7]*z,z:a[2]*x+a[5]*y+a[8]*z,cutting};
   };
-  return {start,end,span,levelSize:n,rowSize:map.cols,pointAt};
+  return {start,end,span,levelSize:n,rowSize:map.cols,rowSpacing:map.pitch,primaryRows:spec.primary_rows?.length??0,pointAt};
 }
 export function rasterRank(walk:RasterWalk,tick:number):number {
   return Math.max(0,Math.min(walk.span-1,Math.floor((Math.max(walk.start,Math.min(walk.end,tick))-walk.start)/(walk.end-walk.start)*walk.span)));
 }
 
 /** Position on the producer's full raster rank clock. Returns safe height on bad data. */
-export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|undefined, tick:number): {x:number;y:number;z:number}|undefined {
-  const walk=Number.isFinite(tick)?rasterWalk(spec,map):undefined;if(!walk)return undefined;
+export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|undefined, tick:number, jawTop?:number): {x:number;y:number;z:number}|undefined {
+  const walk=Number.isFinite(tick)?rasterWalk(spec,map,jawTop):undefined;if(!walk)return undefined;
   const {x,y,z}=walk.pointAt(rasterRank(walk,tick));
   return [x,y,z].every(Number.isFinite)?{x,y,z}:undefined;
 }

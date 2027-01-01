@@ -39,9 +39,11 @@ const stageKey=(stage:string)=>stage==='rough'?'roughMilling':stage==='finish'?'
 const contactKey=(classification:string)=>({confirmed_physical:'contactConfirmed',assumed_fixture:'contactAssumedFixture',target_surface_grid:'contactTargetGrid',target_removal_unresolved:'contactTargetUnresolved',assumed_assembly:'contactAssumedAssembly',shank_geometry_unresolved:'contactShankUnresolved',shank_clearance_unresolved:'contactShankUnresolved',unresolved_material_contact:'contactMaterialUnresolved'} as Record<string,string>)[classification]??'contactUnknown';
 function clipPathSegment(a:THREE.Vector3,b:THREE.Vector3,limit:number):[THREE.Vector3,THREE.Vector3]|undefined {let low=0,high=1;for(const axis of ['x','y','z'] as const){const start=a[axis],delta=b[axis]-start;if(Math.abs(delta)<1e-12){if(start< -limit||start>limit)return undefined;continue;}const t0=(-limit-start)/delta,t1=(limit-start)/delta;low=Math.max(low,Math.min(t0,t1));high=Math.min(high,Math.max(t0,t1));if(low>high)return undefined;}return [a.clone().lerp(b,low),a.clone().lerp(b,high)];}
 const decodeView=(v:unknown):{fraction:number}|null=>{if(!v||typeof v!=='object'||Array.isArray(v))return null;const p=v as {version?:unknown;fraction?:unknown};return p.version===3&&typeof p.fraction==='number'&&Number.isFinite(p.fraction)?{fraction:Math.max(0,Math.min(1,p.fraction))}:null;};
-type DrawnTrail = { cut:{line:THREE.LineSegments;ends:number[]}; link:{line:THREE.LineSegments;ends:number[]}; recent:number };
+type DrawnTrail = { cut:{line:THREE.LineSegments;ends:number[]}; recentCut:{line:THREE.LineSegments;ends:number[]}; link:{line:THREE.LineSegments;ends:number[]}; recent:number };
 /** Shows only what the tip has already travelled; moves above the part disappear after a short while. */
-function drawTrail(trail:DrawnTrail,clock:number){trail.cut.line.geometry.setDrawRange(0,finishedPieces(trail.cut.ends,clock)*2);const first=finishedPieces(trail.link.ends,clock-trail.recent),last=finishedPieces(trail.link.ends,clock);trail.link.line.geometry.setDrawRange(first*2,(last-first)*2);}
+function drawTrail(trail:DrawnTrail,clock:number){trail.cut.line.geometry.setDrawRange(0,finishedPieces(trail.cut.ends,clock)*2);for(const part of [trail.recentCut,trail.link]){const first=finishedPieces(part.ends,clock-trail.recent),last=finishedPieces(part.ends,clock);part.line.geometry.setDrawRange(first*2,(last-first)*2);}}
+/** Height of the jaws' top along the spindle axis of a setup, in the coordinates of the tip maps. */
+export function jawTopAlongSpindle(setup:MachiningProcessData['setups'][number]|undefined):number|undefined{if(!setup?.fixtures?.length)return undefined;const axis=new THREE.Vector3().fromArray(setup.axis).normalize();return Math.max(...setup.fixtures.map(f=>axis.dot(new THREE.Vector3().fromArray(f.center_world_mm))+f.frame.reduce((sum,row,i)=>sum+Math.abs(axis.dot(new THREE.Vector3().fromArray(row)))*f.size_mm[i]/2,0)));}
 function disposeTree(root:THREE.Object3D){root.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();const mats=Array.isArray(m.material)?m.material:[m.material];mats.filter(Boolean).forEach(x=>x.dispose());});}
 
 /** Replays the stored removal field and stored paths. It never synthesizes a path or a target shape. */
@@ -72,7 +74,8 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     ? Math.floor(op.time_start_tick+(op.time_end_tick-op.time_start_tick+1)*fraction)-1
     : (offsets[data.operations.indexOf(op)]??0)+Math.floor((op?.path.length??0)*fraction)-1;
   const rawTick=rawPoseTickForTimedRemoval(op?.motion_clock,op?.full_path_spec?.regeneration?.start_tick??NaN,op?.full_path_spec?.regeneration?.end_tick??NaN,cutoff);
-  const walk=op?.full_path_spec?.tip_map?rasterWalk(op.full_path_spec,fullTipMap):undefined;
+  const jawTop=useMemo(()=>jawTopAlongSpindle(data.setups.find(s=>s.index===op?.setup_index)),[data.setups,op?.setup_index]);
+  const walk=op?.full_path_spec?.tip_map?rasterWalk(op.full_path_spec,fullTipMap,jawTop):undefined;
   const pathStamped=!!op?.path.length&&typeof (op.path[0].time_tick??op.path[0].tick)==='number';
   const trailClock=walk?rasterRank(walk,rawTick):pathStamped?cutoff+1:fraction*(op?.path.length??0);
   const trailLevel=walk?Math.floor(trailClock/walk.levelSize):0;
@@ -131,7 +134,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     const spindle=(walk&&fullTipMap?fullTipMap.frame.slice(6,9):[0,0,0]).map(v=>v*lift);
     const local=(values:number[],i:number)=>new THREE.Vector3(values[i]-center[0]+spindle[0],values[i+1]-center[1]+spindle[1],values[i+2]-center[2]+spindle[2]);
     const lines=(pieces:TrailPieces,color:string,opacity:number)=>{const values:number[]=[],ends:number[]=[];for(let i=0;i<pieces.ends.length;i++){const segment=clipPathSegment(local(pieces.positions,i*6),local(pieces.positions,i*6+3),limit);if(segment){const [p,q]=segment;values.push(p.x,p.y,p.z,q.x,q.y,q.z);ends.push(pieces.ends[i]);}}const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));geometry.setDrawRange(0,0);const line=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity}));line.frustumCulled=false;root.add(line);return {line,ends};};
-    trailRef.current={cut:lines(trail.cut,'#e0561f',.95),link:lines(trail.link,'#65747d',.45),recent:walk?walk.rowSize*2:Infinity};
+    trailRef.current={cut:lines(trail.cut,'#e0561f',.95),recentCut:lines(trail.recent,'#e0561f',.95),link:lines(trail.link,'#65747d',.45),recent:walk?walk.rowSize*2:Infinity};
     drawTrail(trailRef.current,trailClock);
     requestSceneDraw.current();
   // The clock only moves the visible end of the line; it must not rebuild the line.
@@ -151,7 +154,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     const contact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
     if(markerRef.current){markerRef.current.visible=!!contact;if(contact?.point_mm){const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);markerRef.current.position.fromArray(contact.point_mm).sub(center).applyQuaternion(target).add(center);}}
     if(cutterRef.current)cutterRef.current.visible=!!op?.path.length&&position.turn>=1;
-    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick);const p=full??pointAtRouteTick(op.path,cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
+    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick,jawTop);const p=full??pointAtRouteTick(op.path,cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
     if(stockPivotRef.current){
       const pivot=stockPivotRef.current,center=new THREE.Vector3().fromArray(pivot.userData.center);
       if(op?.kind.startsWith('turning')){
@@ -163,7 +166,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       }else{pivot.position.set(0,0,0);pivot.rotation.set(0,0,0);stockRef.current?.position.set(0,0,0);}
     }
     requestSceneDraw.current();
-  },[cutoff,fraction,op,removal,fullTipMap,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
+  },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
   useEffect(()=>{if(!playing)return;let last=performance.now(),raf=0;const tick=(now:number)=>{const dt=(now-last)/1000;last=now;setWhole(v=>{const next=v+dt*speed/timeline.total;if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline.total]);
 
   const volume=data.calculation.volume_check,volumeKnown=!!volume&&typeof volume.relative_difference_pct==='number'&&Number.isFinite(volume.relative_difference_pct),mismatch=volumeKnown&&(volume?.within_2_percent===false||Math.abs(volume?.relative_difference_pct??0)>=2);

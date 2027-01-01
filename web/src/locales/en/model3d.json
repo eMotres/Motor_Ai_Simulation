@@ -194,6 +194,8 @@
     "publishAsk": "Mark version {version} as the published one?",
     "open": "Open",
     "edit": "Edit",
+    "desktop": "Open in SolidCraft",
+    "desktopTip": "Opens the newest version in the program on your computer. Every save there becomes a new version here. Works only on a computer with the AeroStator helper.",
     "askAgain": "Ask for the right again",
     "editingElsewhere": "Editing went on in another window",
     "rightExpired": "Editing right expired",

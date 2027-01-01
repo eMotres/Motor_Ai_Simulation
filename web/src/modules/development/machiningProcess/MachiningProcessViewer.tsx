@@ -12,7 +12,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, rasterRank, rasterWalk, rawPoseTickForTimedRemoval, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { createFixtureGroup, createTable, createToolAssembly, frameCamera, blankBlock, placeTableForSetup, setupOrientation } from './processScene';
-import { clockText, PLAYBACK_SPEEDS, processTimeline } from './processTimeline';
+import { clockText, PLAYBACK_SPEEDS, playbackSpeed, playbackDelta, processTimeline } from './processTimeline';
+import { operationClock, prepareOperationClocks } from './processOperationClock';
 import { OPERATION_KEYS } from '../operationKeys';
 import { volumeDifferencePct } from './processVolume';
 import { finishedPieces, pathTrail, rasterTrail, type TrailPieces } from './processTrail';
@@ -53,7 +54,7 @@ function drawTrail(trail:DrawnTrail,clock:number){trail.cut.line.geometry.setDra
 export function jawTopAlongSpindle(setup:MachiningProcessData['setups'][number]|undefined):number|undefined{if(!setup?.fixtures?.length)return undefined;const axis=new THREE.Vector3().fromArray(setup.axis).normalize();return Math.max(...setup.fixtures.map(f=>axis.dot(new THREE.Vector3().fromArray(f.center_world_mm))+f.frame.reduce((sum,row,i)=>sum+Math.abs(axis.dot(new THREE.Vector3().fromArray(row)))*f.size_mm[i]/2,0)));}
 function disposeTree(root:THREE.Object3D){root.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();const mats=Array.isArray(m.material)?m.material:[m.material];mats.filter(Boolean).forEach(x=>x.dispose());});}
 
-/** Replays the stored removal field and stored paths. It never synthesizes a path or a target shape. */
+/** Replays source paths and removal through one feed clock; safe rapid links are display-only. */
 export type MachiningViewerController = { seek:(fraction:number)=>void; getState:()=>{fraction:number;operationId:string|null;requestedTick:number;renderedTick:number|null;poseReady:boolean;setupReady:boolean} };
 export default function MachiningProcessViewer({data:sourceData,t,active=true,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;/** False while the 3-D model is shown in the same window. */active?:boolean;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
   const data=useMemo(()=>latheDisplayData(sourceData),[sourceData]);
@@ -61,10 +62,15 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
   const theme=useTheme();
   const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), trailRef=useRef<DrawnTrail|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
   const saved=useMemo(()=>readView(`machining.process.${memoryKey}`,decodeView),[memoryKey]);
-  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.rate',v=>PLAYBACK_SPEEDS.find(s=>s===v)??null)??1),[showPath,setShowPath]=useState(()=>readView('machining.process.path',v=>v===true?true:null)??false);
-  const timeline=useMemo(()=>processTimeline(data.operations),[data.operations]);
-  const position=timeline.locate(whole),opIndex=position.index,fraction=position.local;
+  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.rate',playbackSpeed)??1),[showPath,setShowPath]=useState(()=>readView('machining.process.path',v=>v===true?true:null)??false);
+  const [clockData,setClockData]=useState<typeof data|null>(null);
+  const clocksReady=clockData===data;
+  const legacyTimeline=useMemo(()=>processTimeline(data.operations),[data.operations]);
+  const timeline=useMemo(()=>clocksReady?processTimeline(data.operations,op=>operationClock(op)?.seconds):legacyTimeline,[clocksReady,data.operations,legacyTimeline]);
+  const position=timeline.locate(clocksReady?whole:0),opIndex=position.index,fraction=position.local;
   const op=timeline.entries[opIndex];
+  const clock=clocksReady&&op?operationClock(op):undefined;
+  const clockPose=clock?.at(fraction*clock.seconds);
   const reviewedContacts=useMemo(()=>reviewProcessContacts(data),[data]);
   const displaySetups=useMemo(()=>correctAssumedViseSetups(data.setups),[data.setups]);
   const activeSetup=displaySetups.find(setup=>setup.index===op?.setup_index);
@@ -76,22 +82,27 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
   const [decodeFailed,setDecodeFailed]=useState(false);
   const [fullTipState,setFullTipState]=useState<{operation:ProcessOperation;map:DecodedFullTipMap}|null>(null);
   useEffect(()=>{let live=true;const spec=op?.full_path_spec;if(!op||!spec?.tip_map)return;void decodeFullTipMap(spec).then(map=>{if(live&&map)setFullTipState({operation:op,map});}).catch(()=>{});return()=>{live=false;};},[op]);
-  const fullTipMap=fullTipState?.operation===op?fullTipState.map:undefined;
+  const fullTipMap=clock?.map??(fullTipState?.operation===op?fullTipState.map:undefined);
   useEffect(()=>{let live=true;setRemoval(null);setDecodeFailed(false);if(!data.stock.removed_at_base64||data.stock.valid===false)return;void decodeRemovalPayload(data.stock.removed_at_base64,voxelCount,data.stock.encoding).then(value=>{if(live)setRemoval(value);}).catch(()=>{if(live){setRemoval(new Uint32Array(0));setDecodeFailed(true);}});return()=>{live=false;};},[data.stock.removed_at_base64,data.stock.encoding,data.stock.valid,voxelCount]);
+  useEffect(()=>{let live=true;setClockData(null);setPlaying(false);
+    if(!removal){if(!data.stock.removed_at_base64)setClockData(data);return;}
+    void prepareOperationClocks(data.operations,data.stock,removal,{cancelled:()=>!live}).catch(()=>{}).finally(()=>{if(live)setClockData(data);});
+    return()=>{live=false;};
+  },[data,removal]);
   useEffect(()=>{if(sceneRef.current){sceneRef.current.background=new THREE.Color(theme.palette.mode==='light'?'#f6f8f9':'#18232b');requestSceneDraw.current();}},[theme.palette.mode]);
-  const cutoff=typeof op?.time_start_tick==='number'&&typeof op?.time_end_tick==='number'
+  const cutoff=clockPose?Math.floor(clockPose.tick):typeof op?.time_start_tick==='number'&&typeof op?.time_end_tick==='number'
     ? Math.floor(op.time_start_tick+(op.time_end_tick-op.time_start_tick+1)*fraction)-1
     : (offsets[data.operations.indexOf(op)]??0)+Math.floor((op?.path.length??0)*fraction)-1;
   const rawTick=rawPoseTickForTimedRemoval(op?.motion_clock,op?.full_path_spec?.regeneration?.start_tick??(op?.turning_profile?.clock?op.time_start_tick:NaN)??NaN,op?.full_path_spec?.regeneration?.end_tick??(op?.turning_profile?.clock?op.time_end_tick:NaN)??NaN,cutoff);
   const jawTop=useMemo(()=>jawTopAlongSpindle(data.setups.find(s=>s.index===op?.setup_index)),[data.setups,op?.setup_index]);
   const walk=op?.full_path_spec?.tip_map?rasterWalk(op.full_path_spec,fullTipMap,jawTop):undefined;
   const pathStamped=!!op?.path.length&&typeof (op.path[0].time_tick??op.path[0].tick)==='number';
-  const trailClock=walk?rasterRank(walk,rawTick):pathStamped?(op?.turning_profile?.clock?rawTick:cutoff+1):fraction*(op?.path.length??0);
-  const trailLevel=walk?Math.floor(trailClock/walk.levelSize):0;
+  const trailClock=clock?fraction*clock.seconds:walk?rasterRank(walk,rawTick):pathStamped?(op?.turning_profile?.clock?rawTick:cutoff+1):fraction*(op?.path.length??0);
+  const trailLevel=walk&&!clock?Math.floor(trailClock/walk.levelSize):0;
   const visibleContact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
   const selectOp=(i:number)=>{setWhole(timeline.marks[Math.max(0,Math.min(timeline.entries.length-1,i))]??0);setPlaying(false);};
   const seekWhole=(value:number)=>{setWhole(Math.max(0,Math.min(1,value)));setPlaying(false);};
-  useEffect(()=>{onControllerReady?.({seek:seekWhole,getState:()=>({fraction:whole,operationId:op?.id??null,requestedTick:cutoff,renderedTick,poseReady:!op?.full_path_spec?.tip_map||!!fullTipMap,setupReady:position.turn>=1})});},[onControllerReady,whole,op?.id,cutoff,renderedTick,fullTipMap,position.turn]);
+  useEffect(()=>{onControllerReady?.({seek:seekWhole,getState:()=>({fraction:whole,operationId:op?.id??null,requestedTick:cutoff,renderedTick,poseReady:clocksReady&&(!op?.full_path_spec?.tip_map||!!fullTipMap),setupReady:position.turn>=1})});},[onControllerReady,whole,op?.id,cutoff,renderedTick,fullTipMap,position.turn,clocksReady]);
   useEffect(()=>{if(playing)return;const timer=window.setTimeout(()=>writeView(`machining.process.${memoryKey}`,{version:3,fraction:whole}),250);return()=>window.clearTimeout(timer);},[memoryKey,whole,playing]);
 
   useEffect(()=>{
@@ -144,16 +155,16 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
     if(!showPath||!op){requestSceneDraw.current();return;}
     const dims=shape.map(v=>v*(data.stock.pitch_mm??0)),limit=Math.max(...dims,1)*1.5,lift=(data.stock.pitch_mm??0)*.35;
     const stamps=op.path.map(point=>point.time_tick??point.tick);
-    const trail=walk?rasterTrail(walk,trailLevel*walk.levelSize):pathTrail(op.path,index=>stamps[index]??index);
+    const trail=clock?clock.trail():walk?rasterTrail(walk,trailLevel*walk.levelSize):pathTrail(op.path,index=>stamps[index]??index);
     const spindle=(walk&&fullTipMap?fullTipMap.frame.slice(6,9):[0,0,0]).map(v=>v*lift);
     const local=(values:number[],i:number)=>new THREE.Vector3(values[i]-center[0]+spindle[0],values[i+1]-center[1]+spindle[1],values[i+2]-center[2]+spindle[2]);
     const lines=(pieces:TrailPieces,color:string,opacity:number)=>{const values:number[]=[],ends:number[]=[];for(let i=0;i<pieces.ends.length;i++){const segment=clipPathSegment(local(pieces.positions,i*6),local(pieces.positions,i*6+3),limit);if(segment){const [p,q]=segment;values.push(p.x,p.y,p.z,q.x,q.y,q.z);ends.push(pieces.ends[i]);}}const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));geometry.setDrawRange(0,0);const line=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity}));line.frustumCulled=false;root.add(line);return {line,ends};};
-    trailRef.current={cut:lines(trail.cut,'#e0561f',.95),recentCut:lines(trail.recent,'#e0561f',.95),link:lines(trail.link,'#65747d',.45),recent:walk?walk.rowSize*2:Infinity};
+    trailRef.current={cut:lines(trail.cut,'#e0561f',.95),recentCut:lines(trail.recent,'#e0561f',.95),link:lines(trail.link,'#65747d',.45),recent:clock?3:walk?walk.rowSize*2:Infinity};
     drawTrail(trailRef.current,trailClock);
     requestSceneDraw.current();
   // The clock only moves the visible end of the line; it must not rebuild the line.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[showPath,op,shape,data.stock.pitch_mm,removal,walk,trailLevel,fullTipMap]);
+  },[showPath,op,shape,data.stock.pitch_mm,removal,walk,trailLevel,fullTipMap,clock]);
   useEffect(()=>{if(trailRef.current){drawTrail(trailRef.current,trailClock);requestSceneDraw.current();}},[trailClock]);
   useEffect(()=>{
     stockCutoff.current.value=cutoff;
@@ -170,7 +181,7 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
     const contact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
     if(markerRef.current){markerRef.current.visible=!!contact;if(contact?.point_mm){const center=new THREE.Vector3().fromArray(stockPivotRef.current?.userData.center??[0,0,0]);markerRef.current.position.fromArray(contact.point_mm).sub(center).applyQuaternion(target).add(center);}}
     if(cutterRef.current)cutterRef.current.visible=!!op?.path.length&&position.turn>=1;
-    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick,jawTop);const p=full??pointAtRouteTick(op.path,op.turning_profile?.clock?rawPoseTickForTimedRemoval(op.motion_clock,op.time_start_tick??0,op.time_end_tick??1,cutoff):cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
+    if(cutterRef.current&&op?.path.length){const regeneration=op.full_path_spec?.regeneration,rawTick=rawPoseTickForTimedRemoval(op.motion_clock,regeneration?.start_tick??NaN,regeneration?.end_tick??NaN,cutoff);const full=clockPose?.pose??fullRasterPosition(op.full_path_spec??{},fullTipMap,rawTick,jawTop);const p=full??pointAtRouteTick(op.path,op.turning_profile?.clock?rawPoseTickForTimedRemoval(op.motion_clock,op.time_start_tick??0,op.time_end_tick??1,cutoff):cutoff+1,fraction);if(p){const center=stockPivotRef.current?.userData.center as number[]|undefined;const pivot=new THREE.Vector3().fromArray(center??[0,0,0]);const translated=new THREE.Vector3(p.x,p.y,p.z).sub(pivot).applyQuaternion(target).add(pivot);cutterRef.current.position.copy(translated);cutterRef.current.quaternion.identity();if(!turning)cutterRef.current.rotation.z=fraction*Math.PI*24;}}
     if(stockPivotRef.current){
       const pivot=stockPivotRef.current,center=new THREE.Vector3().fromArray(pivot.userData.center);
       if(op?.kind.startsWith('turning')){
@@ -182,10 +193,11 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
       }else{pivot.position.set(0,0,0);pivot.rotation.set(0,0,0);stockRef.current?.position.set(0,0,0);}
     }
     requestSceneDraw.current();
-  },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
+  },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts,clock]);
   useEffect(()=>{if(!active)setPlaying(false);},[active]);
   const atStart=useRef(true);atStart.current=whole<=0;
-  useEffect(()=>{if(!playing)return;/* From the start the whole blank is shown for a moment before the first cut. */let last=performance.now()+(atStart.current?BLANK_SHOWN_MS:0),raf=0;const tick=(now:number)=>{const dt=Math.max(0,now-last)/1000;last=Math.max(last,now);setWhole(v=>{const next=timeline.advance(v,dt,speed);if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline]);
+  const runningClock=useRef<{last:number|null}>({last:null});
+  useEffect(()=>{if(!playing){runningClock.current.last=null;return;}/* The hold belongs to starting playback, not to speed changes. */if(runningClock.current.last===null)playbackDelta(runningClock.current,performance.now(),atStart.current?BLANK_SHOWN_MS:0);let raf=0;const tick=(now:number)=>{const dt=playbackDelta(runningClock.current,now);setWhole(v=>{const next=timeline.advance(v,dt,speed);if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline]);
 
   const volume=data.calculation.volume_check,volumeDifference=volumeDifferencePct(volume),volumeKnown=volumeDifference!==null,mismatch=volumeDifference!==null&&volumeDifference>=2;
   const targetCuts=finite(volume?.target_cells_removed??data.calculation.mesh_target?.removed_target_voxels),deepTargetCuts=finite(volume?.target_cells_removed_beyond_one_cell??targetCuts);
@@ -196,11 +208,11 @@ export default function MachiningProcessViewer({data:sourceData,t,active=true,me
   return <Stack direction={{xs:'column',md:'row'}} sx={{height:'100%',minHeight:0}}>
    <Stack sx={{flex:'1 1 0',minWidth:0,minHeight:0}}>
     {(mismatch||deepTargetCuts>0||deepVolume>0)&&<Alert severity="error" sx={{my:.5}}>{t('machining.processNumericalFailure',{difference:volumeDifference!==null?`${volumeDifference.toFixed(2)}%`:'—',count:Math.floor(targetCuts)})}{deepVolume>0&&` ${t('machining.processDeepRemoval',{volume:deepVolume.toPrecision(3)})}`}</Alert>}
-    <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={!op?.full_path_spec?.tip_map||!!fullTipMap} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',flex:'1 1 0',minHeight:180,touchAction:'none',overflow:'hidden'}} />
+    <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={clocksReady&&(!op?.full_path_spec?.tip_map||!!fullTipMap)} data-clock-ready={clocksReady} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',flex:'1 1 0',minHeight:180,touchAction:'none',overflow:'hidden'}} />
     {visibleContact&&<Alert severity="error" sx={{my:.5}}>{t(`machining.${contactKey(visibleContact.classification)}`)}</Alert>}
     <Stack direction="row" gap={.7} alignItems="center" flexWrap="wrap" sx={{p:.75}}>
       <IconButton size="large" onClick={()=>selectOp(opIndex-1)} disabled={opIndex<=0} aria-label={t('machining.previous')} title={t('machining.previous')}><SkipPreviousIcon /></IconButton>
-      <IconButton onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={timeline.total<=0} aria-label={playing?t('machining.pause'):t('machining.play')} title={playing?t('machining.pause'):t('machining.play')} data-testid="machining-play" sx={{width:52,height:52,bgcolor:'primary.main',color:'primary.contrastText','&:hover':{bgcolor:'primary.dark'},'&.Mui-disabled':{bgcolor:'action.disabledBackground'}}}>{playing?<PauseIcon fontSize="large" />:<PlayArrowIcon fontSize="large" />}</IconButton>
+      <IconButton onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={!clocksReady||timeline.total<=0} aria-label={playing?t('machining.pause'):t('machining.play')} title={playing?t('machining.pause'):t('machining.play')} data-testid="machining-play" sx={{width:52,height:52,bgcolor:'primary.main',color:'primary.contrastText','&:hover':{bgcolor:'primary.dark'},'&.Mui-disabled':{bgcolor:'action.disabledBackground'}}}>{playing?<PauseIcon fontSize="large" />:<PlayArrowIcon fontSize="large" />}</IconButton>
       <IconButton size="large" onClick={()=>selectOp(opIndex+1)} disabled={opIndex>=timeline.entries.length-1} aria-label={t('machining.next')} title={t('machining.next')}><SkipNextIcon /></IconButton>
       <ToggleButtonGroup size="small" exclusive value={speed} onChange={(_,v)=>{if(v!==null){setSpeed(v as number);writeView('machining.process.rate',v);}}} aria-label={t('machining.speed')}>{PLAYBACK_SPEEDS.map(s=><ToggleButton key={s} value={s} sx={{px:.9,py:.3,textTransform:'none'}}>{s}×</ToggleButton>)}</ToggleButtonGroup>
       <Slider sx={{flex:'1 1 130px',minWidth:120}} min={0} max={1} step={.0001} value={whole} marks={timeline.marks.map(value=>({value}))} onChange={(_,v)=>seekWhole(v as number)} aria-label={t('machining.progress')} />

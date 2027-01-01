@@ -1,5 +1,6 @@
 /** Multiples of the real machine time: 1 shows the cutter at the calculated feed. */
-export const PLAYBACK_SPEEDS:readonly number[]=[0.5,1,2,5,10,30,60];
+export const PLAYBACK_SPEEDS:readonly number[]=[0.5,1,2,4,8];
+export const playbackSpeed=(value:unknown)=>PLAYBACK_SPEEDS.find(s=>s===value)??1;
 export const clockText=(seconds:number)=>`${Math.floor(Math.max(0,Math.round(seconds))/60)}:${String(Math.max(0,Math.round(seconds))%60).padStart(2,'0')}`;
 
 export type TimedOperation = { setup_index:number; cutting_minutes:number; total_minutes?:number|null; removed_cells?:number|null; removed_volume_mm3?:number|null };
@@ -9,10 +10,10 @@ export function playableOperations<T extends TimedOperation>(operations:readonly
 }
 
 /** One unit of the clock is one second of cutting; a change of setup takes one second of its own. */
-export function processTimeline<T extends TimedOperation>(operations:readonly T[]) {
-  const entries=playableOperations(operations);
+export function processTimeline<T extends TimedOperation>(operations:readonly T[],clockSeconds?:(op:T)=>number|undefined) {
+  const entries=clockSeconds?operations.filter(op=>clockSeconds(op)!==undefined||playableOperations([op]).length):playableOperations(operations);
   const turns:number[]=entries.map((op,i)=>i>0&&op.setup_index!==entries[i-1].setup_index?1:0);
-  const durations:number[]=entries.map(op=>Math.max(.0001,op.cutting_minutes||op.total_minutes||.01)*60);
+  const durations:number[]=entries.map(op=>clockSeconds?.(op)??Math.max(.0001,op.cutting_minutes||op.total_minutes||.01)*60);
   const total=durations.reduce((a,b)=>a+b,0)+turns.reduce((a,b)=>a+b,0);
   const marks:number[]=[];let elapsed=0;
   for(let i=0;i<entries.length;i++){elapsed+=turns[i];marks.push(total?elapsed/total:0);elapsed+=durations[i];}
@@ -37,4 +38,10 @@ export function processTimeline<T extends TimedOperation>(operations:readonly T[
     return total?Math.min(1,left>1e-9?1:time/total):1;
   }
   return {entries,durations,turns,total,marks,locate,advance};
+}
+
+/** Retained across an effect restart, so changing speed cannot restart the initial hold. */
+export function playbackDelta(state:{last:number|null},now:number,initialHoldMs=0):number {
+  if(state.last===null)state.last=now+initialHoldMs;
+  const dt=Math.max(0,now-state.last)/1000;state.last=Math.max(state.last,now);return dt;
 }

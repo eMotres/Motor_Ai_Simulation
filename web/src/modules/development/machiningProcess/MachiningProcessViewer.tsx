@@ -1,6 +1,6 @@
 import { processMessage } from './processMessages';
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, FormControl, IconButton, MenuItem, Paper, Select, Slider, Stack, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
+import { Alert, Box, Button, FormControl, IconButton, MenuItem, Select, Slider, Stack, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SkipNextIcon from '@mui/icons-material/SkipNext';
@@ -54,7 +54,7 @@ function disposeTree(root:THREE.Object3D){root.traverse(o=>{const m=o as THREE.M
 
 /** Replays the stored removal field and stored paths. It never synthesizes a path or a target shape. */
 export type MachiningViewerController = { seek:(fraction:number)=>void; getState:()=>{fraction:number;operationId:string|null;requestedTick:number;renderedTick:number|null;poseReady:boolean;setupReady:boolean} };
-export default function MachiningProcessViewer({data,t,onClose,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;onClose:()=>void;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
+export default function MachiningProcessViewer({data,t,active=true,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;/** False while the 3-D model is shown in the same window. */active?:boolean;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
   const theme=useTheme();
   const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), trailRef=useRef<DrawnTrail|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
   const saved=useMemo(()=>readView(`machining.process.${memoryKey}`,decodeView),[memoryKey]);
@@ -176,6 +176,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     }
     requestSceneDraw.current();
   },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
+  useEffect(()=>{if(!active)setPlaying(false);},[active]);
   const atStart=useRef(true);atStart.current=whole<=0;
   useEffect(()=>{if(!playing)return;/* From the start the whole blank is shown for a moment before the first cut. */let last=performance.now()+(atStart.current?BLANK_SHOWN_MS:0),raf=0;const tick=(now:number)=>{const dt=Math.max(0,now-last)/1000;last=Math.max(last,now);setWhole(v=>{const next=timeline.advance(v,dt,speed);if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline]);
 
@@ -184,13 +185,13 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   const deepVolume=finite(volume?.deep_target_gouge_mm3);
   const operationName=(item:ProcessOperation)=>{const key=OPERATION_KEYS[item.kind],name=t(`machining.${key??'operation'}`);return key==='turning'&&(item.stage==='rough'||item.stage==='finish')?`${name} (${t(`machining.${item.stage}`)})`:name;};
   const componentLabel=(name:string)=>{const part=object(object(op?.tool?.assembly)[name]),d=object(part.dimensions_mm),outer=finite(d.outer_diameter),length=finite(d.length),offset=finite(d.start_from_nut_mm??d.start_from_tool_tip_mm),truncated=part.display_truncated===true?` · ${t('machining.truncated')}`:'';return `${t(`machining.component_${name}`)}: ${outer?`Ø${outer} mm`:''}${length?` × ${length} mm`:''}${d.start_from_nut_mm!==undefined||d.start_from_tool_tip_mm!==undefined?` @ ${offset} mm`:''}${outer||length?'':'—'}${truncated}`;};
-  if(data.stock.valid===false)return <Paper sx={{p:1.25,mt:1,bgcolor:'var(--panel-2)'}}><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h6">{t('machining.processTitle')}</Typography><Button onClick={onClose}>{t('machining.close')}</Button></Stack><Alert severity="info" sx={{mt:1}}>{t('machining.notNc')}</Alert><Alert severity="error" sx={{mt:1}}>{t('machining.stockUnavailable')}</Alert></Paper>;
-  return <Paper sx={{p:1.25,mt:1,bgcolor:'var(--panel-2)'}}>
-    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}><Typography variant="h6">{t('machining.processTitle')}</Typography><Button onClick={onClose}>{t('machining.close')}</Button></Stack>
+  if(data.stock.valid===false)return <Box sx={{p:1.25}}><Alert severity="info">{t('machining.notNc')}</Alert><Alert severity="error" sx={{mt:1}}>{t('machining.stockUnavailable')}</Alert></Box>;
+  return <Stack direction={{xs:'column',md:'row'}} sx={{height:'100%',minHeight:0}}>
+   <Stack sx={{flex:'1 1 0',minWidth:0,minHeight:0}}>
     {(mismatch||deepTargetCuts>0||deepVolume>0)&&<Alert severity="error" sx={{my:.5}}>{t('machining.processNumericalFailure',{difference:volumeDifference!==null?`${volumeDifference.toFixed(2)}%`:'—',count:Math.floor(targetCuts)})}{deepVolume>0&&` ${t('machining.processDeepRemoval',{volume:deepVolume.toPrecision(3)})}`}</Alert>}
-    <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={!op?.full_path_spec?.tip_map||!!fullTipMap} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',height:{xs:300,sm:430},touchAction:'none',overflow:'hidden'}} />
+    <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={!op?.full_path_spec?.tip_map||!!fullTipMap} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',flex:'1 1 0',minHeight:180,touchAction:'none',overflow:'hidden'}} />
     {visibleContact&&<Alert severity="error" sx={{my:.5}}>{t(`machining.${contactKey(visibleContact.classification)}`)}</Alert>}
-    <Stack direction="row" gap={.7} alignItems="center" flexWrap="wrap" sx={{mt:1}}>
+    <Stack direction="row" gap={.7} alignItems="center" flexWrap="wrap" sx={{p:.75}}>
       <IconButton size="large" onClick={()=>selectOp(opIndex-1)} disabled={opIndex<=0} aria-label={t('machining.previous')} title={t('machining.previous')}><SkipPreviousIcon /></IconButton>
       <IconButton onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={timeline.total<=0} aria-label={playing?t('machining.pause'):t('machining.play')} title={playing?t('machining.pause'):t('machining.play')} data-testid="machining-play" sx={{width:52,height:52,bgcolor:'primary.main',color:'primary.contrastText','&:hover':{bgcolor:'primary.dark'},'&.Mui-disabled':{bgcolor:'action.disabledBackground'}}}>{playing?<PauseIcon fontSize="large" />:<PlayArrowIcon fontSize="large" />}</IconButton>
       <IconButton size="large" onClick={()=>selectOp(opIndex+1)} disabled={opIndex>=timeline.entries.length-1} aria-label={t('machining.next')} title={t('machining.next')}><SkipNextIcon /></IconButton>
@@ -200,6 +201,8 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       <Button onClick={()=>{writeView('machining.process.path',!showPath);setShowPath(!showPath);}} variant={showPath?'contained':'text'}>{t('machining.path')}</Button><Button onClick={()=>homeRef.current()}>{t('machining.home')}</Button>
       <FormControl size="small"><Select value={op?.setup_index??0} aria-label={t('machining.setup')} onChange={e=>{const target=timeline.entries.findIndex(o=>o.setup_index===Number(e.target.value));if(target>=0)selectOp(target);}}>{data.setups.filter(s=>timeline.entries.some(o=>o.setup_index===s.index)).map(s=><MenuItem key={s.index} value={s.index}>{t('machining.setup')} {s.index+1}</MenuItem>)}</Select></FormControl>
     </Stack>
+   </Stack>
+   <Box data-testid="machining-operation-list" sx={{width:{xs:'100%',md:290},flexShrink:0,maxHeight:{xs:170,md:'none'},overflowY:'auto',p:1,borderLeft:{md:'1px solid var(--line-soft)'},borderTop:{xs:'1px solid var(--line-soft)',md:0}}}>
     <Stack gap={.3}>{timeline.entries.filter(item=>item.setup_index===op?.setup_index).map(item=>{const i=timeline.entries.indexOf(item);return <Button key={item.id} data-operation-id={item.id} title={item.tool?.name??item.tool?.catalogue_id??''} size="small" variant={i===opIndex?'contained':'text'} onClick={()=>selectOp(i)} sx={{textTransform:'none',justifyContent:'flex-start',textAlign:'left',maxWidth:'100%',minWidth:0,whiteSpace:'nowrap','& .MuiButton-startIcon':{margin:0}}}><Box component="span" sx={{flex:'none'}}>{item.index+1}. {operationName(item)} ·&nbsp;</Box><Box component="span" sx={{minWidth:0,flex:'1 1 auto',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{item.tool?.name??item.tool?.catalogue_id??'—'}</Box><Box component="span" sx={{flex:'none',pl:.5}}>· {finite(item.cutting_minutes).toFixed(1)} {t('machining.minutes')}</Box></Button>;})}</Stack>
     <Box component="details" sx={{mt:1}}><Box component="summary" sx={{cursor:'pointer'}}>{t('machining.processDetails')}</Box>
       <Typography>{t('machining.notNc')}</Typography>
@@ -225,5 +228,6 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       {(data.setups.find(s=>s.index===op?.setup_index)?.fixtures??[]).map((fixture,i)=><Alert severity="warning" key={`${op?.setup_index}-${i}`} sx={{mt:.5}}>{t('machining.fixtureCheck')}: {fixture.size_mm.map(v=>v.toFixed(2)).join(' × ')} mm</Alert>)}
       {reviewedContacts.filter(c=>c.operation_id===op?.id).map((c,i)=><Alert key={`${c.operation_id}-${i}`} severity={c.displayColor==='red'?'error':'warning'} sx={{mt:.5}}>{c.operation_id}: {t(`machining.${contactKey(c.classification)}`)}</Alert>)}
     </Box>
-  </Paper>;
+   </Box>
+  </Stack>;
 }

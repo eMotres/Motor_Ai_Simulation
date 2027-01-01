@@ -8,6 +8,7 @@ import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, ful
 import { readView, writeView } from '../../../lib/viewMemory';
 import { createFixtureGroup, createTable, createToolAssembly, frameCamera, placeTableForSetup, setupOrientation } from './processScene';
 import { PLAYBACK_SPEEDS, processTimeline } from './processTimeline';
+import { volumeDifferencePct } from './processVolume';
 import { finishedPieces, pathTrail, rasterTrail, type TrailPieces } from './processTrail';
 import { correctAssumedViseSetups, reviewProcessContacts } from './processContactReview';
 
@@ -23,7 +24,7 @@ export type ProcessOperation = {
 };
 export type MachiningProcessData = {
   schema_version:number; units:'mm'; is_nc_program:false; resolution_mm:number;
-  calculation:{seconds:number;mesh_target?:{removed_target_voxels?:number};collision_report_limit_reached?:boolean;volume_check?:{checker_mm3:number|null;replay_mm3:number|null;relative_difference_pct:number|null;within_2_percent:boolean|null;target_cells_removed?:number|null;target_cells_removed_beyond_one_cell?:number|null;deep_target_gouge_mm3?:number|null}};
+  calculation:{seconds:number;mesh_target?:{removed_target_voxels?:number};collision_report_limit_reached?:boolean;volume_check?:{checker_mm3:number|null;replay_mm3:number|null;relative_difference_pct:number|null;within_2_percent:boolean|null;target_cells_removed?:number|null;target_cells_removed_beyond_one_cell?:number|null;deep_target_gouge_mm3?:number|null;expected_mm3?:number|null;checker_selected_uncertain_skin_mm3?:number|null}};
   operations:ProcessOperation[];
   setups:Array<{index:number;id:string;axis:number[];frame:number[][];stock_bbox_mm:number[][];clamp_geometry_status:string;fixtures?:Array<{kind:'box';frame:number[][];center_world_mm:number[];size_mm:number[];assumed:true;shape_assumption?:string;local_bbox_mm?:number[][]|null;no_safe_grip?:boolean;soft_jaw_cutout?:{origin_local_xy_mm:number[];pitch_mm:number;shape_yx:number[];encoding:string;mask_base64:string;clearance_mm:number;frame:number[][]}|null}>}>;
   workholding?:{status:string;setup_1_id?:string;setup_2_id?:string;jaw_top_local_z_mm?:number|null;base_top_local_z_mm?:number|null;base_volume_mm3?:number|null;extra_minutes_estimate?:number|null;estimate_basis?:string;base_removed_in_setup_2_mm3?:number|null;route_minutes_unchanged?:boolean;assumed_stock_extension_mm?:number|null;assumed_support_depth_below_target_mm?:number|null};
@@ -169,14 +170,14 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
   useEffect(()=>{if(!playing)return;let last=performance.now(),raf=0;const tick=(now:number)=>{const dt=(now-last)/1000;last=now;setWhole(v=>{const next=v+dt*speed/timeline.total;if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline.total]);
 
-  const volume=data.calculation.volume_check,volumeKnown=!!volume&&typeof volume.relative_difference_pct==='number'&&Number.isFinite(volume.relative_difference_pct),mismatch=volumeKnown&&(volume?.within_2_percent===false||Math.abs(volume?.relative_difference_pct??0)>=2);
+  const volume=data.calculation.volume_check,volumeDifference=volumeDifferencePct(volume),volumeKnown=volumeDifference!==null,mismatch=volumeDifference!==null&&volumeDifference>=2;
   const targetCuts=finite(volume?.target_cells_removed??data.calculation.mesh_target?.removed_target_voxels),deepTargetCuts=finite(volume?.target_cells_removed_beyond_one_cell??targetCuts);
   const deepVolume=finite(volume?.deep_target_gouge_mm3);
   const componentLabel=(name:string)=>{const part=object(object(op?.tool?.assembly)[name]),d=object(part.dimensions_mm),outer=finite(d.outer_diameter),length=finite(d.length),offset=finite(d.start_from_nut_mm??d.start_from_tool_tip_mm),truncated=part.display_truncated===true?` · ${t('machining.truncated')}`:'';return `${t(`machining.component_${name}`)}: ${outer?`Ø${outer} mm`:''}${length?` × ${length} mm`:''}${d.start_from_nut_mm!==undefined||d.start_from_tool_tip_mm!==undefined?` @ ${offset} mm`:''}${outer||length?'':'—'}${truncated}`;};
   if(data.stock.valid===false)return <Paper sx={{p:1.25,mt:1,bgcolor:'var(--panel-2)'}}><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h6">{t('machining.processTitle')}</Typography><Button onClick={onClose}>{t('machining.close')}</Button></Stack><Alert severity="info" sx={{mt:1}}>{t('machining.notNc')}</Alert><Alert severity="error" sx={{mt:1}}>{t('machining.stockUnavailable')}</Alert></Paper>;
   return <Paper sx={{p:1.25,mt:1,bgcolor:'var(--panel-2)'}}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}><Typography variant="h6">{t('machining.processTitle')}</Typography><Button onClick={onClose}>{t('machining.close')}</Button></Stack>
-    {(mismatch||deepTargetCuts>0||deepVolume>0)&&<Alert severity="error" sx={{my:.5}}>{t('machining.processNumericalFailure',{difference:volumeKnown?`${volume?.relative_difference_pct?.toFixed(2)}%`:'—',count:Math.floor(targetCuts)})}{deepVolume>0&&` ${t('machining.processDeepRemoval',{volume:deepVolume.toPrecision(3)})}`}</Alert>}
+    {(mismatch||deepTargetCuts>0||deepVolume>0)&&<Alert severity="error" sx={{my:.5}}>{t('machining.processNumericalFailure',{difference:volumeDifference!==null?`${volumeDifference.toFixed(2)}%`:'—',count:Math.floor(targetCuts)})}{deepVolume>0&&` ${t('machining.processDeepRemoval',{volume:deepVolume.toPrecision(3)})}`}</Alert>}
     <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={!op?.full_path_spec?.tip_map||!!fullTipMap} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',height:{xs:300,sm:430},touchAction:'none',overflow:'hidden'}} />
     {visibleContact&&<Alert severity="error" sx={{my:.5}}>{t(`machining.${contactKey(visibleContact.classification)}`)}</Alert>}
     <Stack direction="row" gap={.7} alignItems="center" flexWrap="wrap" sx={{mt:1}}>

@@ -16,7 +16,17 @@ def _piece_slots(operations):
     for op in operations:
         explicit = op.get("tool_slots") or ([op["tool_piece_slot"]] if op.get("tool_piece_slot") else [])
         if explicit:
-            slots.update(slot for slot in explicit if isinstance(slot, str) and slot)
+            # Planner legacy output used ``article:rough`` / ``article:finish``
+            # for the same physical article.  Catalogue identity is canonical;
+            # explicit slots remain distinct only for unselected/required tools.
+            if op.get("catalogue_id") and not op.get("required_tool"):
+                slots.add(str(op["catalogue_id"]))
+            else:
+                slots.update(slot.removesuffix(":rough").removesuffix(":finish")
+                             for slot in explicit if isinstance(slot, str) and slot
+                             and not op.get("required_tool"))
+                if op.get("required_tool"):
+                    slots.update(slot for slot in explicit if isinstance(slot, str) and slot)
             continue
         ident = op.get("catalogue_id")
         if not ident and op.get("required_tool"):
@@ -24,11 +34,10 @@ def _piece_slots(operations):
             continue
         if not ident:
             continue
-        if op.get("machine") == "mill" and op.get("type") in ("roughing", "milling"):
-            suffix = "shared_small" if op.get("small_shared_piece") else op.get("stage", "other")
-        else:
-            suffix = "piece"
-        slots.add(f"{ident}:{suffix}")
+        # Legacy operations often have no explicit slot.  The catalogue article
+        # identifies one physical cutter, including when it has rough and finish
+        # passes; never manufacture separate pieces from the stage name.
+        slots.add(str(ident))
     return frozenset(slots)
 
 
@@ -67,17 +76,15 @@ def _radius_ids(operations, catalogue):
 def _options(part, cap, catalogue):
     options = []
     routes = part.get("machine_routes", [])
-    selected = next((r for r in routes if r.get("id") == part.get("selected_machine_route")), None)
-    if selected is None:
-        selected = min((r for r in routes if r.get("feasible") and _minutes(r) is not None),
-                       key=_minutes, default=None)
-    # Sharing cutter identities must not change the chosen machining process.
-    for route in ([selected] if selected else []):
+    # Compare every checked process.  A slower lathe/mill route may use fewer
+    # physical tools than the fastest mill route while meeting the time cap.
+    feasible = [r for r in routes if r.get("feasible") and _minutes(r) is not None]
+    for route in feasible:
         if not route.get("feasible"):
             continue
         for candidate in route.get("candidate_frontier", []):
             minutes = _minutes(candidate)
-            if (minutes is None or candidate.get("time_cap_exception")
+            if (minutes is None
                     or not candidate.get("totals", {}).get("complete")
                     or not candidate.get("coverage_complete")):
                 continue
@@ -93,20 +100,17 @@ def _options(part, cap, catalogue):
                             "proven": bool(candidate.get("optimality_proven") and route.get("optimality_proven"))})
     if not options:
         return [], None
-    checked_fastest = selected.get("fastest_checked_machine_min") if selected else None
-    fastest = (float(checked_fastest) if isinstance(checked_fastest, (int, float))
-               and math.isfinite(checked_fastest) and checked_fastest >= 0
-               else min(option["time"] for option in options))
+    checked = [r.get("fastest_checked_machine_min") for r in feasible]
+    checked = [float(t) for t in checked if isinstance(t, (int, float)) and math.isfinite(t) and t >= 0]
+    fastest = min([o["time"] for o in options] + [_minutes(r) for r in feasible] + checked)
     options = [option for option in options if option["time"] <= fastest * cap + 1e-8]
     if not options:
         return [], fastest
     # Piece count is the first per-part objective; sharing cannot add a piece.
     minimum_pieces = min(len(option["pieces"]) for option in options)
     options = [option for option in options if len(option["pieces"]) == minimum_pieces]
-    # Prefer one bulk rougher when a checked minimum-piece route fits the cap.
-    minimum_roughers = min(o["bulk_roughers"] for o in options)
-    options = [o for o in options if o["bulk_roughers"] == minimum_roughers]
-    # Identical physical sets cannot improve the shared inventory by taking longer.
+    # Keep all minimum-piece routes.  Bulk roughing is evidence, not an
+    # objective tier; common inventory is decided after all parts are compared.
     unique = {}
     for option in options:
         key = (option["pieces"], option["all_tools"], option["radii"])
@@ -134,6 +138,35 @@ def _route_colours(route):
     route["region_colors"], route["tool_colors"] = regions, colours
 
 
+def _time_cap_rejections(part, selected_count, fastest, cap):
+    """Cheapest disclosed smaller-piece witnesses above the global time cap."""
+    if not fastest:
+        return []
+    limit = fastest * cap
+    cheapest = {}
+    for route in part.get("machine_routes", []):
+        if not route.get("feasible"):
+            continue
+        rows = [dict(physical_piece_slots=sorted(_piece_slots(c.get("operations", []))),
+                     total_min=_minutes(c)) for c in route.get("candidate_frontier", [])]
+        rows += route.get("time_cap_rejections", [])
+        for row in rows:
+            minutes = row.get("total_min")
+            slots = row.get("physical_piece_slots") or []
+            count = len(slots) or row.get("tool_count")
+            if not isinstance(minutes, (int, float)) or not math.isfinite(minutes) or not count:
+                continue
+            if count >= selected_count or minutes <= limit + 1e-8:
+                continue
+            entry = {"route_id": route.get("id"), "physical_piece_slots": sorted(slots),
+                     "piece_count": count, "machine_min": minutes,
+                     "additional_min": minutes - limit,
+                     "growth_pct": 100 * (minutes / fastest - 1)}
+            if count not in cheapest or minutes < cheapest[count]["machine_min"]:
+                cheapest[count] = entry
+    return [cheapest[count] for count in sorted(cheapest)]
+
+
 def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
     """Share tools among checked, time-capped minimum-piece routes.
 
@@ -145,7 +178,6 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
     fixed_tools, fixed_minutes = set(), 0.
     fixed_all_tools = set()
     fixed_pieces = set()
-    fixed_radii = set()
     fixed_milling_slots = set()
     for part in parts:
         options, fastest = _options(part, cap, catalogue)
@@ -159,28 +191,26 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
             fixed_all_tools.update(_all_tool_ids(fixed.get("operations", [])))
             fixed_pieces.update(_piece_slots(fixed.get("operations", [])))
             fixed_milling_slots.update(_milling_slots(fixed.get("operations", [])))
-            fixed_radii.update(_radius_ids(fixed.get("operations", []), catalogue))
             fixed_minutes += _minutes(fixed) or 0.
-    states = {(frozenset(fixed_pieces), frozenset(fixed_all_tools), frozenset(fixed_radii)): (fixed_minutes, [])}
+    states = {(frozenset(fixed_pieces), frozenset(fixed_all_tools)): (fixed_minutes, [])}
     truncated = False
     for _part, alternatives, _fastest in groups:
         following = {}
-        for (pieces, types, radii), (minutes, choices) in states.items():
+        for (pieces, types), (minutes, choices) in states.items():
             for option in alternatives:
-                merged = (pieces | option["pieces"], types | option["all_tools"],
-                          radii | option["radii"])
+                merged = (pieces | option["pieces"], types | option["all_tools"])
                 total = minutes + option["time"]
                 if merged not in following or total < following[merged][0]:
                     following[merged] = (total, choices + [option])
         if len(following) > max_states:
             truncated = True
-            ranked = sorted(following, key=lambda state: (len(state[1]), len(state[2]),
-                            len(state[0]), following[state][0], tuple(map(sorted, state))))[:max_states]
+            ranked = sorted(following, key=lambda state: (len(state[0]), following[state][0],
+                            tuple(map(sorted, state))))[:max_states]
             following = {ids: following[ids] for ids in ranked}
         states = following
-    winner = min(states, key=lambda state: (len(state[1]), len(state[2]),
-                 len(state[0]), states[state][0], tuple(map(sorted, state))))
-    union, selected_all_types, selected_radii = winner
+    winner = min(states, key=lambda state: (len(state[0]), states[state][0],
+                 tuple(map(sorted, state))))
+    union, selected_all_types = winner
     total, choices = states[winner]
     selected_types = set(fixed_tools)
     selected_milling_slots = set(fixed_milling_slots)
@@ -192,6 +222,9 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
         selected_milling_slots.update(choice["milling_pieces"])
         route["operations"] = copy.deepcopy(candidate["operations"])
         route["totals"] = copy.deepcopy(candidate["totals"])
+        route["milling_assignment_audit"] = copy.deepcopy(candidate.get("milling_assignment_audit", {}))
+        route["allocation_mode"] = candidate.get("allocation_mode")
+        part["milling_assignment_audit"] = copy.deepcopy(route["milling_assignment_audit"])
         route["unknown_tool_count"] = route["totals"].get("missing_tool_count", 0)
         _route_colours(route)
         part["selected_machine_route"] = route["id"]
@@ -202,6 +235,7 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
                       "selected_cutter_count": len(choice["tools"]),
                       "minimum_part_piece_count": min(len(o["pieces"]) for o in alternatives),
                       "selected_piece_count": len(choice["pieces"]),
+                      "time_cap_rejections": _time_cap_rejections(part, len(choice["pieces"]), fastest, cap),
                       "selected_bulk_rougher_count": choice["bulk_roughers"],
                       "all_tool_ids": sorted(choice["all_tools"]),
                       "physical_piece_slots": sorted(choice["pieces"]),
@@ -217,7 +251,7 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
             "physical_piece_slots": sorted(union), "physical_piece_count": len(union),
             "all_tool_ids": sorted(selected_all_types), "different_tool_types": len(selected_all_types),
             "milling_piece_slots": sorted(selected_milling_slots),
-            "corner_radii_mm": sorted(selected_radii),
+            "corner_radii_mm": sorted(set().union(*(o["radii"] for o in choices))),
             "machine_min": total,
             "parts": evidence, "parts_without_frontier": skipped,
             "optimality_proven": not truncated and not skipped and all(o["proven"] for _, opts, _ in groups for o in opts),
@@ -237,10 +271,11 @@ def build_common_list(parts, catalogue):
             stage = op.get("stage", "other")
             row = uses.setdefault(ident, {"stages": set(), "parts": set(), "part_names": {}, "uses": set(), "tool": op.get("tool"), "slots": set()})
             row["slots"].update(_piece_slots([op]))
-            row["stages"].add(stage)
+            stages={stage}|{pass_row["stage"] for pass_row in op.get("stage_passes", [])}
+            row["stages"].update(stages)
             row["parts"].add(part["id"])
             row["part_names"][part["id"]] = part.get("name", part["id"])
-            row["uses"].add((part["id"], stage))
+            row["uses"].update((part["id"], value) for value in stages)
     result = []
     for ident, use in sorted(uses.items()):
         definition = definitions[ident]

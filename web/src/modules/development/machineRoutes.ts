@@ -1,6 +1,6 @@
 export type MachineOperation = {
   stage?: 'rough' | 'finish' | 'other' | string;
-  tool_slots?: string[];
+  tool_slots?: string[]; tool_piece_slot?: string; small_shared_piece?: boolean; operation_note?: string;
   required_tool?:boolean;required_reach_mm?:number;
   id: string; sequence: number; type: string; operations?: string[]; title: string;
   machine: 'lathe' | 'mill' | 'engraving'; setup: string; side_up?: number[] | null; regions?: string[];
@@ -11,7 +11,7 @@ export type MachineOperation = {
   cutting_min: number | null; other_min: number | null; total_min: number | null;
 };
 export type MachineTotals = { cutting_min: number; other_min: number; total_min: number; complete: boolean;
-  setup_count: number; tool_count: number; tools: string[]; rough_tool_count?: number; finish_tool_count?: number;
+  setup_count: number; tool_count: number; tools: string[]; physical_piece_slots?: string[]; rough_tool_count?: number; finish_tool_count?: number;
   setups: Array<{setup: string; cutting_min: number; other_min: number; total_min: number; complete: boolean}> };
 export type MachineRoute = { id: 'lathe'|'mill'|'lathe_mill'; feasible: boolean; fastest?: boolean;
   reason_code: string; reason_count?: number; unknown_tool_count?: number; operations: MachineOperation[]; totals: MachineTotals;

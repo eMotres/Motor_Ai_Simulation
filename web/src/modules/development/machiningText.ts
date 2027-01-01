@@ -36,6 +36,8 @@ Object.assign(ru, {
 });
 Object.assign(sl, { rough:'grobo', finish:'končno', other:'drugo', pieces:'kosi', commonCutters:'Skupni rezkarji modela' });
 Object.assign(ru, { rough:'черновая', finish:'чистовая', other:'другая', pieces:'штуки', commonCutters:'Общие фрезы модели' });
+Object.assign(sl, { oneSmallCutterForBoth:'en majhen rezkar za oboje', shared:'skupaj' });
+Object.assign(ru, { oneSmallCutterForBoth:'\u043e\u0434\u043d\u0430 \u043c\u0430\u043b\u0430\u044f \u0444\u0440\u0435\u0437\u0430 \u0434\u043b\u044f \u043e\u0431\u043e\u0438\u0445 \u044d\u0442\u0430\u043f\u043e\u0432', shared:'\u043e\u0431\u0449\u0438\u0439' });
 export function machiningText(language: string | undefined, key: string, vars: Record<string,unknown> | undefined, fallback: (key:string, vars?:Record<string,unknown>)=>string): string {
   const dictionary = language?.toLowerCase().startsWith('sl') ? sl : language?.toLowerCase().startsWith('ru') ? ru : null;
   const message = dictionary?.[key];

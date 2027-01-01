@@ -23,7 +23,7 @@ from typing import Callable
 from .material_groups import has_group
 from .parts import normalize, part_id, propose
 from .catalogue import snapshot as tool_snapshot, digest as tool_digest
-from .storage import atomic_json, read_json
+from .storage import atomic_json, read_json, public_part
 from .model_tools import apply_model_result
 
 LIMIT_SECONDS = 300
@@ -501,6 +501,7 @@ def process_model(model: Path, files: Path, out: Path,
             apply_model_result(result, part_payloads, catalogue)
             for payload in part_payloads:
                 atomic_json(published_parts / payload["id"] / "part.json", payload)
+                atomic_json(published_parts / payload["id"] / "public.part.json", public_part(payload, False))
             if not selected:
                 result["state"] = "no_parts"
                 result["error"] = "No machined components are selected"

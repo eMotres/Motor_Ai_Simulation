@@ -19,7 +19,8 @@ const operationLabel=(op:MachineOperation,t:T)=>{
   const types=op.operations??[op.type];
   const label=types.map(k=>t(`machining.${keys[k]??'operation'}`)).join(' / ')+(op.thread?` ${op.thread}`:'')+(op.holes&&op.holes>1?` (${op.holes})`:'');
   const stage=t(`machining.${op.stage==='rough'||op.stage==='finish' ? op.stage : 'other'}`);
-  return stage ? `${label} (${stage})` : label;
+  const shared = op.small_shared_piece ? ` - ${t('machining.oneSmallCutterForBoth')}` : '';
+  return (stage ? `${label} (${stage})` : label) + shared;
 };
 export default function MachineRouteTable({route,selected,onSelect,t}:{route:MachineRoute;selected:string|null;onSelect:(id:string)=>void;t:T}) {
   const headings=['routeNo','operation','routeMachine','routeSetupSide','routeTool','routeRpm','routeFeed','routeDepthStep','routeRemovedArea','routeStickout','routeCutting','routeTotal'];

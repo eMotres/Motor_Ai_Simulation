@@ -11,7 +11,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, rasterRank, rasterWalk, rawPoseTickForTimedRemoval, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { createFixtureGroup, createTable, createToolAssembly, frameCamera, blankBlock, placeTableForSetup, setupOrientation } from './processScene';
-import { PLAYBACK_SPEEDS, processTimeline } from './processTimeline';
+import { clockText, PLAYBACK_SPEEDS, processTimeline } from './processTimeline';
 import { OPERATION_KEYS } from '../operationKeys';
 import { volumeDifferencePct } from './processVolume';
 import { finishedPieces, pathTrail, rasterTrail, type TrailPieces } from './processTrail';
@@ -58,7 +58,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   const theme=useTheme();
   const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), trailRef=useRef<DrawnTrail|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
   const saved=useMemo(()=>readView(`machining.process.${memoryKey}`,decodeView),[memoryKey]);
-  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.speed',v=>PLAYBACK_SPEEDS.find(s=>s===v)??null)??1),[showPath,setShowPath]=useState(()=>readView('machining.process.path',v=>v===true?true:null)??false);
+  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.rate',v=>PLAYBACK_SPEEDS.find(s=>s===v)??null)??1),[showPath,setShowPath]=useState(()=>readView('machining.process.path',v=>v===true?true:null)??false);
   const timeline=useMemo(()=>processTimeline(data.operations),[data.operations]);
   const position=timeline.locate(whole),opIndex=position.index,fraction=position.local;
   const op=timeline.entries[opIndex];
@@ -177,7 +177,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     requestSceneDraw.current();
   },[cutoff,fraction,op,removal,fullTipMap,jawTop,position.turn,opIndex,data.setups,data.stock.pitch_mm,shape,timeline.entries,reviewedContacts]);
   const atStart=useRef(true);atStart.current=whole<=0;
-  useEffect(()=>{if(!playing)return;/* From the start the whole blank is shown for a moment before the first cut. */let last=performance.now()+(atStart.current?BLANK_SHOWN_MS:0),raf=0;const tick=(now:number)=>{const dt=Math.max(0,now-last)/1000;last=Math.max(last,now);setWhole(v=>{const next=v+dt*speed/timeline.total;if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline.total]);
+  useEffect(()=>{if(!playing)return;/* From the start the whole blank is shown for a moment before the first cut. */let last=performance.now()+(atStart.current?BLANK_SHOWN_MS:0),raf=0;const tick=(now:number)=>{const dt=Math.max(0,now-last)/1000;last=Math.max(last,now);setWhole(v=>{const next=timeline.advance(v,dt,speed);if(next>=1){setPlaying(false);return 1;}return next;});raf=requestAnimationFrame(tick);};raf=requestAnimationFrame(tick);return()=>cancelAnimationFrame(raf);},[playing,speed,timeline]);
 
   const volume=data.calculation.volume_check,volumeDifference=volumeDifferencePct(volume),volumeKnown=volumeDifference!==null,mismatch=volumeDifference!==null&&volumeDifference>=2;
   const targetCuts=finite(volume?.target_cells_removed??data.calculation.mesh_target?.removed_target_voxels),deepTargetCuts=finite(volume?.target_cells_removed_beyond_one_cell??targetCuts);
@@ -194,8 +194,9 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
       <IconButton size="large" onClick={()=>selectOp(opIndex-1)} disabled={opIndex<=0} aria-label={t('machining.previous')} title={t('machining.previous')}><SkipPreviousIcon /></IconButton>
       <IconButton onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={timeline.total<=0} aria-label={playing?t('machining.pause'):t('machining.play')} title={playing?t('machining.pause'):t('machining.play')} data-testid="machining-play" sx={{width:52,height:52,bgcolor:'primary.main',color:'primary.contrastText','&:hover':{bgcolor:'primary.dark'},'&.Mui-disabled':{bgcolor:'action.disabledBackground'}}}>{playing?<PauseIcon fontSize="large" />:<PlayArrowIcon fontSize="large" />}</IconButton>
       <IconButton size="large" onClick={()=>selectOp(opIndex+1)} disabled={opIndex>=timeline.entries.length-1} aria-label={t('machining.next')} title={t('machining.next')}><SkipNextIcon /></IconButton>
-      <ToggleButtonGroup size="small" exclusive value={speed} onChange={(_,v)=>{if(v!==null){setSpeed(v as number);writeView('machining.process.speed',v);}}} aria-label={t('machining.speed')}>{PLAYBACK_SPEEDS.map(s=><ToggleButton key={s} value={s} sx={{px:.9,py:.3,textTransform:'none'}}>{s}×</ToggleButton>)}</ToggleButtonGroup>
+      <ToggleButtonGroup size="small" exclusive value={speed} onChange={(_,v)=>{if(v!==null){setSpeed(v as number);writeView('machining.process.rate',v);}}} aria-label={t('machining.speed')}>{PLAYBACK_SPEEDS.map(s=><ToggleButton key={s} value={s} sx={{px:.9,py:.3,textTransform:'none'}}>{s}×</ToggleButton>)}</ToggleButtonGroup>
       <Slider sx={{flex:'1 1 130px',minWidth:120}} min={0} max={1} step={.0001} value={whole} marks={timeline.marks.map(value=>({value}))} onChange={(_,v)=>seekWhole(v as number)} aria-label={t('machining.progress')} />
+      <Typography variant="body2" data-testid="machining-clock" sx={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{clockText(whole*timeline.total)} / {clockText(timeline.total)}</Typography>
       <Button onClick={()=>{writeView('machining.process.path',!showPath);setShowPath(!showPath);}} variant={showPath?'contained':'text'}>{t('machining.path')}</Button><Button onClick={()=>homeRef.current()}>{t('machining.home')}</Button>
       <FormControl size="small"><Select value={op?.setup_index??0} aria-label={t('machining.setup')} onChange={e=>{const target=timeline.entries.findIndex(o=>o.setup_index===Number(e.target.value));if(target>=0)selectOp(target);}}>{data.setups.filter(s=>timeline.entries.some(o=>o.setup_index===s.index)).map(s=><MenuItem key={s.index} value={s.index}>{t('machining.setup')} {s.index+1}</MenuItem>)}</Select></FormControl>
     </Stack>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { insertCatalogue } from './processInsertCatalogue';
+import { insertCatalogue } from './processInsertCatalogue.ts';
 import type { MachiningProcessData, ProcessOperation } from './MachiningProcessViewer';
 const metal=(color:string)=>new THREE.MeshStandardMaterial({color,metalness:.7,roughness:.3});
 const positive=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:0;

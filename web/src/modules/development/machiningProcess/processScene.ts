@@ -1,4 +1,4 @@
-import { createLatheTool, createMillingChuck } from './processLathe';
+import { createLatheTool, createMillingChuck } from './processLathe.ts';
 import * as THREE from 'three';
 import type { MachiningProcessData, ProcessOperation } from './MachiningProcessViewer';
 

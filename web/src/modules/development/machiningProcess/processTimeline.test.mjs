@@ -18,7 +18,7 @@ test('whole-process clock preserves operation boundaries and one-second setup tu
   ];
   const timeline=processTimeline(operations);
   assert.deepEqual(timeline.entries.map(o=>o.id),['A','B','C']);
-  assert.ok(Math.abs(timeline.total-45)<1e-8);
+  assert.ok(Math.abs(timeline.total-(20*60+1))<1e-8,'twenty minutes of cutting and one setup change');
   assert.equal(timeline.turns[2],1);
   assert.equal(timeline.locate(0).index,0);
   assert.equal(timeline.locate(timeline.marks[1]).index,1);
@@ -33,4 +33,13 @@ test('whole-process clock preserves operation boundaries and one-second setup tu
 test('missing removed volume does not hide a short operation',()=>{
   const timeline=processTimeline([{id:'unknown',setup_index:0,cutting_minutes:.01}]);
   assert.equal(timeline.entries.length,1);
+});
+
+test('at speed 1 one second on the screen is one second of cutting, a setup change keeps its second',()=>{
+  const timeline=processTimeline([{setup_index:0,cutting_minutes:1,removed_cells:1},{setup_index:1,cutting_minutes:1,removed_cells:1}]);
+  assert.ok(Math.abs(timeline.advance(0,10,1)*timeline.total-10)<1e-8);
+  assert.ok(Math.abs(timeline.advance(0,10,.5)*timeline.total-5)<1e-8);
+  assert.ok(Math.abs(timeline.advance(0,1,30)*timeline.total-30)<1e-8);
+  assert.ok(Math.abs(timeline.advance(60/timeline.total,1.5,60)*timeline.total-91)<1e-6,'one second for the turn, half a second at 60');
+  assert.equal(timeline.advance(.9,1000,60),1);
 });

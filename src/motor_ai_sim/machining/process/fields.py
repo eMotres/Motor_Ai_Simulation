@@ -635,11 +635,9 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             if kind in ('drilling', 'threading'):
                 path = hole_paths(part, source, op)
                 span_ticks = max(1, op['time_end_tick']-op['time_start_tick'])
-                axial_points = [float(point['axial_mm']) for point in path]
-                axial_low, axial_high = (min(axial_points), max(axial_points)) if axial_points else (0., 1.)
-                for point in path:
-                    position = (float(point['axial_mm'])-axial_low)/max(axial_high-axial_low, 1e-12)
-                    point['tick'] = float(op['time_start_tick'] + position*span_ticks)
+                for index, point in enumerate(path):
+                    point['tick'] = int(op['time_start_tick']+
+                                        min(span_ticks-1, index*span_ticks//max(1, len(path))))
                 op['path'] = path
                 op['path_source'] = 'source-linked feature axis and process axial range'
                 op['volumetric_removal_supported'] = False

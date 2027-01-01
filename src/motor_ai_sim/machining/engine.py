@@ -69,6 +69,36 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     part["resolution"] = result["resolution"]
     part["tool_notes"] = result.get("tool_notes", [])
     part["setup_notes"] = result.get("setup_notes", [])
+    # Optional replay is computed in the existing isolated part worker.
+    try:
+        from .process import build_process, write_process
+        from .process.artifact import describe_artifact
+        if cfg.get('defer_process'):
+            replay_setups = []
+            for index, setup in enumerate(setups):
+                grid = setup.get('grid')
+                if grid is None:
+                    continue
+                filename = f'replay_setup_{index}.npy'
+                np.save(output / filename, np.asarray(grid.height), allow_pickle=False)
+                replay_setups.append({'id': setup.get('id'), 'frame': np.asarray(grid.frame).tolist(),
+                                      'direction': (np.asarray(setup['direction']).tolist()
+                                                    if setup.get('direction') is not None else None),
+                                      'origin_mm': np.asarray(grid.origin).tolist(),
+                                      'pitch_mm': float(grid.pitch), 'top_mm': float(grid.top),
+                                      'bottom_mm': float(grid.bottom), 'height_file': filename})
+            atomic(output / 'replay_setups.json', json.dumps(replay_setups, allow_nan=False).encode())
+            part['process'] = {'available': False,
+                               'reason': 'Model-level selected route is pending; replay will be built after selection.'}
+        else:
+            replay = build_process(part, result, setups, model, catalogue, rates_data,
+                                   triangles=triangles)
+            write_process(output / "process.json", replay)
+            part["process"] = describe_artifact(output)
+            part["process"]["route_id"] = replay.get("route_id")
+    except Exception as error:
+        # A visualization failure must not invalidate the machining check.
+        part["process"] = {"available": False, "reason": str(error)[:500]}
     atomic(output / "part.json", json.dumps(part, separators=(",", ":"), allow_nan=False).encode())
     atomic(output / "public.part.json", json.dumps(public_part(part, False), separators=(",", ":"), allow_nan=False).encode())
     return part

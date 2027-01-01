@@ -321,6 +321,28 @@ async def scene(request: Request, project_id: str, model_id: str, version: str, 
     return FileResponse(scene_path, media_type="model/gltf-binary", headers=CAD._HEADERS)
 
 
+@router.get("/{project_id}/machining/{model_id}/{version}/{part}/process.json")
+async def machining_process(request: Request, project_id: str, model_id: str, version: str, part: str):
+    user, project, _ = _context(request, project_id, model_id)
+    path = _version(project_id, model_id, version)
+    stored = read_json(path / "result.json")
+    row = _validate_result(stored) if isinstance(stored, dict) and stored.get("state") in {"ready", "failed"} else _result(path)
+    _assert_requested_hash(request, row)
+    if not PART.fullmatch(part) or not any(p.get("id") == part and p.get("state") == "ready" for p in row.get("parts", [])):
+        raise HTTPException(404, "Part not found")
+    record_path = _part_path(path, row, part, "part.json")
+    record = read_json(record_path)
+    if not isinstance(record, dict) or record.get("id") != part or record.get("version") != row.get("version"):
+        raise HTTPException(404, "Part not found")
+    _part_path(path, row, part, "process.json")
+    from motor_ai_sim.machining.process.artifact import read_artifact
+    try:
+        raw = read_artifact(record_path.parent, record.get("process", {}))
+    except (OSError, ValueError, TypeError) as error:
+        raise HTTPException(404, "Machining animation unavailable; run a new check") from error
+    return _json(public_part(json.loads(raw), access.sees_prices(user, project)))
+
+
 @router.get("/{project_id}/machining/{model_id}/{version}/{part}")
 async def part_machining(request: Request, project_id: str, model_id: str, version: str, part: str):
     user, project, _ = _context(request, project_id, model_id)

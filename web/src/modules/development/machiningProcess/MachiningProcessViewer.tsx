@@ -18,13 +18,13 @@ import { volumeDifferencePct } from './processVolume';
 import { finishedPieces, pathTrail, rasterTrail, type TrailPieces } from './processTrail';
 import { correctAssumedViseSetups, reviewProcessContacts } from './processContactReview';
 
-export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_tick?:number; tick?:number };
+export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_tick?:number; tick?:number; axial_mm?:number; target_radius_mm?:number; pass_index?:number; pass_kind?:string };
 export type ProcessOperation = {
   id:string; index:number; name:string; stage:'rough'|'finish'|'other'; kind:string; setup_id?:string|null; setup_index:number; path_sample_start?:number;time_start_tick?:number;time_end_tick?:number;
   full_path_spec?:FullPathSpec;
   motion_clock?:Array<[number,number]>;
   frame:number[][]|null; axis_world?:number[]|null; path:ProcessPoint[];
-  turning_profile?:{axis?:number[];axis_origin_mm?:number[];clock?:string;internal?:boolean;chucking_reversed?:boolean};
+  turning_profile?:{axis?:number[];axis_origin_mm?:number[];clock?:string;internal?:boolean;chucking_reversed?:boolean; grip_axial_interval_mm?:number[]; cut_axial_interval_mm?:number[]; held_radius_mm?:number; grip_length_mm?:number};
   tool?:{name?:string;catalogue_id?:string;dimensions_mm?:Record<string,number|null>;assembly?:Record<string,unknown>;missing_dimensions?:string[]};
   cutting_minutes:number; total_minutes?:number|null; removed_cells?:number|null; removed_volume_mm3?:number|null; feed_mm_min?:number; unsupported_reason?:string;
 };

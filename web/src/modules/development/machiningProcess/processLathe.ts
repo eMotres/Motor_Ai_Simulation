@@ -74,6 +74,34 @@ export function latheDisplayData<T extends MachiningProcessData>(data:T):T {
 /** Assumed chuck envelope; its jaw tips meet the source profile at the held end. */
 export function createLatheChuck(data:MachiningProcessData,op:ProcessOperation,center:THREE.Vector3):THREE.Group {
   const group=new THREE.Group(),q=latheOrientation(op),origin=data.stock.origin_mm??[0,0,0],pitch=data.stock.pitch_mm??1,shape=data.stock.shape??[1,1,1];
+  const profile=op.turning_profile,band=profile?.grip_axial_interval_mm,cut=profile?.cut_axial_interval_mm;
+  if(band?.length===2&&band.every(Number.isFinite)&&band[1]>band[0]&&positive(profile?.held_radius_mm)&&profile?.axis_origin_mm?.length===3){
+    const axis=new THREE.Vector3().fromArray(profile.axis??op.axis_world??[0,0,1]).normalize();
+    const axisOrigin=new THREE.Vector3().fromArray(profile.axis_origin_mm);
+    const displayed=(axial:number)=>axisOrigin.clone().addScaledVector(axis,axial).sub(center).applyQuaternion(q).add(center);
+    group.position.copy(displayed(0));
+    const a=displayed(band[0]).sub(group.position),b=displayed(band[1]).sub(group.position),mid=a.clone().add(b).multiplyScalar(.5);
+    const jawLength=a.distanceTo(b),grip=profile.held_radius_mm!,jawDepth=8,jawWidth=Math.max(4,grip*.2);
+    // The setup rotation makes the spindle axis horizontal. The chuck body is
+    // outside the held end, opposite the declared cutting interval.
+    const cutMid=cut?.length===2&&cut.every(Number.isFinite)?displayed((cut[0]+cut[1])/2).x:displayed((band[0]+band[1])/2+(profile.chucking_reversed?-1:1)).x;
+    const outward=Math.sign(mid.x-cutMid)||-1,bodyLength=Math.max(8,Math.min(24,grip*.65));
+    const far=outward<0?Math.min(a.x,b.x):Math.max(a.x,b.x);
+    // The stock can continue behind an interior finished grip. Show a through
+    // bore large enough for the declared stock envelope, without claiming
+    // measured spindle or jaw clearance.
+    const stockCorners:THREE.Vector3[]=[];for(const x of [0,1])for(const y of [0,1])for(const z of [0,1])stockCorners.push(new THREE.Vector3(origin[0]+x*shape[0]*pitch,origin[1]+y*shape[1]*pitch,origin[2]+z*shape[2]*pitch));
+    const boreRadius=Math.max(grip,...stockCorners.map(p=>{const d=p.sub(axisOrigin),axial=d.dot(axis);return d.addScaledVector(axis,-axial).length();}))+1;
+    const outerRadius=boreRadius+Math.max(4,grip*.4),ring=new THREE.Shape(),hole=new THREE.Path();
+    ring.absarc(0,0,outerRadius,0,Math.PI*2,false);hole.absarc(0,0,boreRadius,0,Math.PI*2,true);ring.holes.push(hole);
+    const bodyGeometry=new THREE.ExtrudeGeometry(ring,{depth:bodyLength,bevelEnabled:false,curveSegments:64});bodyGeometry.translate(0,0,-bodyLength/2);
+    const body=new THREE.Mesh(bodyGeometry,metal('#8d969e'));
+    body.rotation.y=Math.PI/2;body.position.set(far+outward*bodyLength/2,mid.y,mid.z);body.userData={assumedThroughBore:true,boreRadiusMm:boreRadius};group.add(body);
+    for(let i=0;i<3;i++){const angle=i*2*Math.PI/3,jaw=new THREE.Mesh(new THREE.BoxGeometry(jawLength,jawDepth,jawWidth),metal('#c4cbd0'));
+      jaw.position.copy(mid).add(new THREE.Vector3(0,(grip+jawDepth/2)*Math.cos(angle),(grip+jawDepth/2)*Math.sin(angle)));
+      jaw.rotation.x=angle;group.add(jaw);}
+    group.userData={assumed:true,jawCount:3,gripRadiusMm:grip,gripAxialIntervalMm:band};return group;
+  }
   const corners:THREE.Vector3[]=[];for(const x of [0,1])for(const y of [0,1])for(const z of [0,1])corners.push(new THREE.Vector3(origin[0]+x*shape[0]*pitch,origin[1]+y*shape[1]*pitch,origin[2]+z*shape[2]*pitch).sub(center).applyQuaternion(q));
   const box=new THREE.Box3().setFromPoints(corners),extent=box.getSize(new THREE.Vector3());
   const axisPoint=new THREE.Vector3().fromArray(op.turning_profile?.axis_origin_mm??center.toArray()).sub(center).applyQuaternion(q);

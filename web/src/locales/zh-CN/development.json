@@ -76,6 +76,7 @@
     "turningTool": "车刀",
     "roughMilling": "粗铣",
     "finishMilling": "精铣",
+    "rough": "粗加工", "finish": "精加工", "other": "其他", "pieces": "把", "commonCutters": "模型共用刀具",
     "gearTeeth": "轮齿",
     "unresolvedMachining": "待解决加工位置",
     "annularGrooves": "环形槽",

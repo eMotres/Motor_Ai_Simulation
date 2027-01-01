@@ -3,6 +3,29 @@ export interface PartVerdict { verdict?: string; issue_count?: number }
 export function worst(v?: Interval | null): string { const n = v?.high ?? v?.nominal; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
 export function nominal(v?: Interval | null): string { const n = v?.nominal ?? v?.high ?? v?.low; return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) : '—'; }
 export function operationMinutes(v?: Interval | null): string { const n=v?.nominal ?? v?.high ?? v?.low; return typeof n === 'number' && n>0 && n<.05 ? '<0.1' : nominal(v); }
+export type ToolBreakdown = { total: number; rough?: number; finish?: number };
+export function toolBreakdown(total: unknown, rough: unknown, finish: unknown): ToolBreakdown | null {
+  if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+  const result: ToolBreakdown = { total };
+  if (typeof rough === 'number' && Number.isFinite(rough)) result.rough = rough;
+  if (typeof finish === 'number' && Number.isFinite(finish)) result.finish = finish;
+  return result;
+}
+export function routeToolBreakdown(route: { totals?: { tool_count?: number; rough_tool_count?: number; finish_tool_count?: number }; operations?: Array<{tool?: string|null; stage?: string; tool_slots?: string[]}> }): ToolBreakdown | null {
+  const total = route.totals?.tool_count;
+  if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+  const counts = toolBreakdown(total, route.totals?.rough_tool_count, route.totals?.finish_tool_count);
+  if (counts?.rough !== undefined && counts.finish !== undefined) return counts;
+  if (!route.operations?.length || route.operations.some(op => !['rough', 'finish', 'other'].includes(op.stage ?? ''))) return { total };
+  const rough = new Set<string>(), finish = new Set<string>();
+  for (const op of route.operations ?? []) {
+    for (const slot of op.tool_slots ?? (op.tool ? [op.tool] : [])) {
+      if (op.stage === 'rough') rough.add(slot);
+      if (op.stage === 'finish') finish.add(slot);
+    }
+  }
+  return { total, rough: rough.size, finish: finish.size };
+}
 export function estimateForDisplay(estimate?: {minutes?:Interval|null; estimated_operations_minutes?:Interval|null; owner_cost?:{total?:Interval|null}; estimated_operations_cost?:Interval|null; route_complete?:boolean; without_teeth?:boolean}) {
   const partial = estimate?.route_complete === false || estimate?.without_teeth === true;
   return {minutes: nominal(estimate?.minutes ?? estimate?.estimated_operations_minutes), cost: partial ? estimate?.estimated_operations_cost ?? estimate?.owner_cost?.total : estimate?.owner_cost?.total, partial};

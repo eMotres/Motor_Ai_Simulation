@@ -174,7 +174,10 @@ def _public_model(project_id: str, user: dict, project: dict, model: dict) -> di
            "last_finished_version": finished.get("version") if finished and finished.get("state") in {"ready", "no_parts"} else None,
            "display_version": display.get("version") if display else None,
            "last_attempt_version": failed_attempt.get("version") if failed_attempt else (finished.get("version") if finished else None),
-           "result_sha256": display.get("result_sha256") if display else None}
+           "result_sha256": display.get("result_sha256") if display else None,
+           "common_cutters": display.get("common_cutters", []) if display else [],
+           "common_tool_count": display.get("common_tool_count") if display else None,
+           "common_tool_pieces": display.get("common_tool_pieces") if display else None}
     # A failed retry can retain the last ready result. Its failure belongs to
     # state.json (or attempt.json), not to the result displayed above.
     if state in {"failed", "too_large", "waiting", "no_parts"}:

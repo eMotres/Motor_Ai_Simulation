@@ -1,4 +1,8 @@
 export type MachineOperation = {
+  strategy?: string | null;
+  strategy_axis?: 'X' | 'Y' | null;
+  path_length_mm?: number | null;
+  strategy_candidates?: Array<{strategy: string; minutes: number | null; accepted?: boolean; reason?: string; axis?: 'X' | 'Y'}>;
   stage?: 'rough' | 'finish' | 'other' | string;
   cutting_mode?: 'rough' | 'finish' | string; cutting_data_assumed?: boolean;
   catalogue_id?: string; allowance_mm?: number | null; allowance_source?: string | null;

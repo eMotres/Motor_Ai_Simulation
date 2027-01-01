@@ -143,7 +143,17 @@ def machine_totals(operations, machine, tool_cost_min=2.):
             if op.get('required_tool') or not tool or (op.get('type')=='engraving' and not op.get('catalogue_id')):
                 missing_slots.add(slot)
         if tool:tools.add(tool)
-        other=None if cut is None else cut*rapid+exchange+allowance
+        if cut is None:
+            other=None
+        elif op.get('path_time_certified'):
+            from .path_preselection import _nonnegative
+            measured_cut=_nonnegative(cut,'cutting_min')
+            plunge=_nonnegative(op.get('plunge_min'),'plunge_min')
+            path_rapid=_nonnegative(op.get('rapid_min'),'rapid_min')
+            cut=measured_cut
+            other=plunge+path_rapid+exchange+allowance
+        else:
+            other=cut*rapid+exchange+allowance
         op.update(id=f'M{index:02d}',sequence=index,tool_change_min=exchange,other_min=other,
                   total_min=None if cut is None else cut+other)
         subtotal=setups.setdefault(key,{'setup':key,'cutting_min':0.,'other_min':0.,'total_min':0.,'complete':True})
@@ -340,7 +350,7 @@ def _rest_pass_time(volume_mm3, surface_mm2, depth_mm, ae_mm, ap_mm, feed_mm_min
                 width_mm=width,width_passes=nwidth,depth_passes=ndepth,path_mm=path)
 
 
-def add_machine_routes(data,check,model,witnesses,source,rates):
+def add_machine_routes(data,check,model,witnesses,source,rates,*,triangles=None,replay_setups=None):
     catalogue=check.get('catalogue_snapshot')
     if not catalogue:return data
     machine=catalogue['machine'];tool_cost=float(rates.get('tool_cost_min',2.));tools=check['input']['cutters'];faces=witnesses['faces'];areas=witnesses['areas'];n=len(faces)

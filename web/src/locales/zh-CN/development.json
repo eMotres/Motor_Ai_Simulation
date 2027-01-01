@@ -1,5 +1,17 @@
 {
   "machining": {
+    "strategy": "策略",
+    "strategy_linear_clearing": "直线清料",
+    "strategy_circular": "圆周",
+    "strategy_spiral": "螺旋",
+    "strategy_helical_bore": "螺旋扩孔",
+    "strategy_contour": "轮廓",
+    "strategy_slot": "槽加工",
+    "strategyCandidate": "{strategy}：{minutes} 分钟",
+    "strategyRejected": "{strategy}：{minutes} 分钟（已拒绝：{reason}）",
+    "strategyRejectedNoTime": "{strategy}：时间不可用（已拒绝：{reason}）",
+    "strategyRejectedDefault": "不适用",
+    "strategyUnknown": "未知策略",
     "smallPlace_recess_one": "凹槽",
     "smallPlace_inner_corner_one": "内角",
     "smallPlace_half_round_notch_one": "半圆槽",

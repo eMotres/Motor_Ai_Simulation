@@ -61,7 +61,7 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     rates_data["catalogue_only"] = True
     rate_path = output / "rates.snapshot.json"
     rate_path.write_text(json.dumps(rates_data, sort_keys=True), encoding="utf-8")
-    part = build_part(output, output, rate_path)
+    part = build_part(output, output, rate_path, replay_setups=setups)
     _plain_verdict(part)
     part["engine_version"] = ENGINE_VERSION
     part["catalogue_sha256"] = digest(catalogue)

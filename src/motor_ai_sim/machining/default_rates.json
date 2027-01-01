@@ -38,6 +38,11 @@
   "tool_change_min": 0.25,
   "tool_cost_min": 2.0,
   "rapid_fraction_of_cutting": 0.15,
+  "path_motion": {
+    "rapid_mm_min": 3000.0,
+    "plunge_feed_fraction": 0.25,
+    "source": "Assumed path-planning motion rates; confirm on the owner's machine"
+  },
   "roughing": {
     "tool": "D10",
     "vc_m_min": 250.0,

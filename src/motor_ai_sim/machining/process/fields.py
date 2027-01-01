@@ -27,6 +27,10 @@ from .primitives import drill_swept_mask, drill_contact_fraction, turning_remain
 from .paths import milling_path
 from .contacts import assembly_contacts
 from .volume import integrate_boundary, removed_target_cell_depth
+from .operation_map import prepare_operation_map
+from .route_context import (prepare_stock_context, prepare_holding_context,
+                            prepare_setup_lookup, selected_route_row,
+                            initial_stock_mask, target_mask)
 
 
 RETAINED = np.uint16(65535)
@@ -283,91 +287,31 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                     triangles=None, pitch_mm=None, quadrature_seconds=8.):
     """Replay exactly the selected mill route on checker-derived target maps."""
     started = time.perf_counter()
-    box, stock, stock_mask = stock_geometry(part, result, model)
-    original_box = box.copy()
     route, _ = _route(part)
-    mill_setup_ids = list(dict.fromkeys(source.get('setup') for source in route
-                                         if str(source.get('type') or '').lower() in ('milling', 'roughing')))
-    base_setup_id = mill_setup_ids[0] if len(mill_setup_ids) >= 2 else None
-    release_setup_id = mill_setup_ids[1] if len(mill_setup_ids) >= 2 else None
-    extension_axis = None
-    if base_setup_id and triangles is not None and not str(stock.get('form', '')).lower().startswith('round'):
-        source_setup = next((s for s in part.get('setups', []) if s.get('id') == base_setup_id), {})
-        frame = np.asarray(source_setup.get('frame'), float)
-        if frame.shape == (3, 3) and np.max(np.abs(frame[2])) > 1.-1e-8:
-            axis = int(np.argmax(np.abs(frame[2])))
-            sign = float(np.sign(frame[2, axis]))
-            target_min = float(np.min(np.asarray(triangles, float).reshape(-1, 3) @ frame[2]))
-            stock_min = float(np.min(np.asarray([[original_box[i, 0], original_box[j, 1], original_box[k, 2]]
-                              for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ frame[2]))
-            added = max(0., 5.-(target_min-stock_min))
-            if added > 0:
-                box = original_box.copy()
-                box[0 if sign > 0 else 1, axis] += -sign*added
-                extension_axis = (axis, sign, added)
-    span = box[1]-box[0]
-    pitch = min(PITCH_LIMIT, max(.05, float(pitch_mm or .2))) if span.max() <= 90 else max(.25, float(pitch_mm or .25))
-    # Added holding stock must not silently lower the accepted target grid.
-    ordinary_shape = np.ceil((original_box[1]-np.floor(original_box[0]/pitch)*pitch)/pitch).astype(int)
-    auto_refined = bool(triangles is not None and len(triangles) > 0 and
-                        span.max() <= 90 and pitch >= .2-1e-8 and
-                        int(np.prod(ordinary_shape)) <= 250_000 and
-                        int(np.prod(ordinary_shape))*8 < 2_000_000)
-    if auto_refined:
-        pitch = .1
-    origin, origin_policy = _stock_grid_origin(
-        box, original_box, triangles, pitch,
-        float(model.get('volume_mm3') or (part.get('geometry') or {}).get('volume_mm3') or 0.),
-        extension_axis)
-    shape = np.ceil((box[1]-origin)/pitch).astype(int)
-    if int(np.prod(shape)) >= 60_000_000:
-        raise ValueError('Selected stock exceeds the bounded replay grid')
+    selected_route = selected_route_row(part)
+    stock_context = prepare_stock_context(part, result, model, selected_route,
+                                          triangles=triangles, pitch_mm=pitch_mm)
+    box, original_box = stock_context.box, stock_context.original_box
+    stock, stock_mask = stock_context.stock, stock_context.stock_mask
+    base_setup_id, release_setup_id = stock_context.base_setup_id, stock_context.release_setup_id
+    extension_axis = stock_context.extension_axis
+    pitch, origin, origin_policy, shape = (stock_context.pitch, stock_context.origin,
+                                            stock_context.origin_policy, stock_context.shape)
+    auto_refined = stock_context.auto_refined
     nx, ny, nz = map(int, shape)
     z_values = origin[2]+(np.arange(nz)+.5)*pitch
     world_x = origin[0]+(np.arange(nx)+.5)*pitch
     world_y = origin[1]+(np.arange(ny)+.5)*pitch
-    target = _target_mask(triangles, origin, shape, pitch)
+    target = target_mask(triangles, stock_context)
     is_round = str(stock.get('form', '')).lower().startswith('round')
-    initial = stock_mask((nz, ny, nx), pitch, origin)
-    original_stock_cells = int(np.count_nonzero(initial))
-    if extension_axis is not None:
-        axis, sign, _added = extension_axis
-        coordinates = (world_x, world_y, z_values)
-        lo = min(original_box[0, axis], box[0, axis])
-        hi = max(original_box[1, axis], box[1, axis])
-        extension = ((coordinates[axis] >= lo) & (coordinates[axis] <= hi) &
-                     ((coordinates[axis] < original_box[0, axis]) if sign > 0
-                      else (coordinates[axis] > original_box[1, axis])))
-        if axis == 0:
-            initial |= (extension[None, None, :] &
-                        (world_y[None, :, None] >= original_box[0, 1]) &
-                        (world_y[None, :, None] <= original_box[1, 1]) &
-                        (z_values[:, None, None] >= original_box[0, 2]) &
-                        (z_values[:, None, None] <= original_box[1, 2]))
-        elif axis == 1:
-            initial |= (extension[None, :, None] &
-                        (world_x[None, None, :] >= original_box[0, 0]) &
-                        (world_x[None, None, :] <= original_box[1, 0]) &
-                        (z_values[:, None, None] >= original_box[0, 2]) &
-                        (z_values[:, None, None] <= original_box[1, 2]))
-        else:
-            initial |= (extension[:, None, None] &
-                        (world_x[None, None, :] >= original_box[0, 0]) &
-                        (world_x[None, None, :] <= original_box[1, 0]) &
-                        (world_y[None, :, None] >= original_box[0, 1]) &
-                        (world_y[None, :, None] <= original_box[1, 1]))
+    initial, original_stock_cells = initial_stock_mask(stock_context)
     removed = np.full((nz, ny, nx), RETAINED, np.uint16)
     if len(route) != len(payload['operations']):
         raise ValueError('Selected route changed during replay')
     payload.setdefault('collisions', [])
     setup_lookup = {s.get('id'): (i, s) for i, s in enumerate(setups)}
-    fixture_setups = list(setups)
-    fixture_ids = {row.get('id') for row in fixture_setups}
-    fixture_setups.extend(row for row in part.get('setups', [])
-                          if row.get('id') not in fixture_ids)
-    selected_route = next((r for r in part.get('machine_routes', [])
-                           if r.get('id') == part.get('selected_machine_route')), {})
-    clamp_rows = fixtures(part, selected_route, fixture_setups, box)
+    clamp_rows, base_top, base_frame, fixture_setups = prepare_holding_context(
+        part, selected_route, setups, stock_context)
     payload['clamps'] = clamp_rows
     # A sampled zero-clearance outline is cut from each assumed soft jaw.
     # An empty contact band is reported as no safe grip, not drawn as contact.
@@ -452,17 +396,6 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             solid['shape_assumption'] = 'soft jaw with sampled part-outline cutout'
             if not np.any(mask) or np.all(mask):
                 clamp['status'] = 'no_safe_grip'
-    base_clamp = next((c for c in clamp_rows if c.get('setup_id') == base_setup_id
-                       and c.get('type') in ('vice', 'soft_jaws')), None)
-    base_top = None
-    base_frame = None
-    if base_clamp:
-        jaw_boxes = [(s.get('local_bbox_mm') or []) for s in
-                     (base_clamp.get('solid') or {}).get('fixtures') or []]
-        jaw_tops = [float(b[1][2]) for b in jaw_boxes if len(b) == 2]
-        if jaw_tops:
-            base_top = max(jaw_tops)+1.
-            base_frame = np.asarray(base_clamp['frame'], float)
     base_region = None
     base_deferred = None
     if base_top is not None:
@@ -517,38 +450,15 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             setup_row['fixtures'] = display_fixtures
             if any(c.get('status') == 'no_safe_grip' for c in matching):
                 setup_row['clamp_geometry_status'] = 'no safe grip at sampled jaw contact band'
-    reconstructed = []
-    route_setup_ids = {s.get('setup') for s in route if s.get('setup')}
-    for sid in sorted(route_setup_ids-set(setup_lookup)):
-        source_setup = next((s for s in part.get('setups', []) if s.get('id') == sid), None)
-        if source_setup is None or triangles is None:
-            continue
-        frame = np.asarray(source_setup.get('frame'), float)
-        direction = np.asarray(source_setup.get('direction'), float)
-        route_axes = [np.asarray(s['side_up'], float) for s in route
-                      if s.get('setup') == sid and s.get('side_up') is not None]
-        if (frame.shape != (3, 3) or direction.shape != (3,) or
-                np.linalg.norm(frame[2]-direction) > 1e-6 or
-                any(np.linalg.norm(direction-axis) > 1e-6 for axis in route_axes)):
-            raise ValueError(f'Selected route setup {sid} disagrees with source frame/direction')
-        margin = max((float(t.get('diameter') or t.get('diameter_mm') or 0.)/2
-                      for t in part.get('process_tools', [])), default=1.)
-        margin += float(result.get('input', {}).get('stock_allowance_each_side_mm') or 1.)
-        grid = raster_triangles(np.asarray(triangles), frame, pitch, margin)
-        setup_lookup[sid] = (len(setup_lookup), {'id': sid, 'grid': grid})
-        reconstructed.append({'setup_id': sid, 'source': 'checker.kernel.raster_triangles on exact STEP triangles',
-                              'pitch_mm': pitch, 'frame': frame.tolist(),
-                              'height_sha256': hashlib.sha256(np.asarray(grid.height, dtype='<f4').tobytes()).hexdigest(),
-                              'input_sha256': result.get('input_sha256')})
+    setup_lookup, reconstructed = prepare_setup_lookup(
+        part, result, setups, route, stock_context, triangles)
     if reconstructed:
         payload.setdefault('provenance', {})['reconstructed_source_route_maps'] = reconstructed
     cache = {}
     tool_maps = {}
     expected_keep = initial.copy()
     operation_maps = []
-    first_release_ordinal = next((i for i, row in enumerate(route)
-                                  if row.get('setup') == release_setup_id and
-                                  str(row.get('type') or '').lower() == 'roughing'), None)
+    first_release_ordinal = stock_context.first_release_ordinal
     for ordinal, (source, op) in enumerate(zip(route, payload['operations'])):
         setup_id = source.get('setup')
         tool = _cutter(source, part)
@@ -565,37 +475,24 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
         corners = np.array([[box[i, 0], box[j, 1], box[k, 2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
         allowance = float((corners @ grid.frame[2]).max()-grid.top)
         map_key = (si, tool.name, tool.stickout, repr(tool.holder_steps), allowance)
-        if map_key not in tool_maps:
-            tool_maps[map_key] = (_tip_map(grid, tool, allowance),
-                                  cutter_envelope(grid, tool, allowance))
-        raw_tip, raw_expected = tool_maps[map_key]
-        tip = raw_tip
         rough = str(op.get('stage')) == 'rough'
-        rest_skin = float((rates.get('roughing') or {}).get('rest_skin_mm') or .15) if rough else 0.
-        step_down = float(source.get('ap_mm') or (source.get('basis') or {}).get('ap_mm') or 0.) if rough else 0.
-        if rough and step_down <= 0:
+        try:
+            prepared = prepare_operation_map(
+                grid, tool, box, source, rates, rough=rough, tip_builder=_tip_map,
+                base_top=base_top, is_base_setup=source.get('setup') == base_setup_id,
+                first_release=ordinal == first_release_ordinal,
+                cached_raw=tool_maps.get(map_key))
+        except ValueError as exc:
+            if 'step-down' not in str(exc):
+                raise
             op['unsupported_reason'] = 'Positive catalogue roughing step-down is required.'
             operation_maps.append(None)
             continue
-        if rest_skin:
-            tip = tip+rest_skin
-        if source.get('setup') == base_setup_id and base_top is not None:
-            # The actual setup-1 cutter path cannot descend through its grip.
-            tip = np.maximum(tip, base_top)
-        if ordinal == first_release_ordinal and base_top is not None and step_down > 0:
-            stock_top = float((corners @ grid.frame[2]).max())
-            if stock_top > grid.top+rest_skin+grid.pitch:
-                facing = list(np.arange(stock_top, grid.top+rest_skin, -step_down))
-                facing.append(grid.top+rest_skin)
-                ordinary = [grid.top-i*step_down for i in range(max(1, int(math.ceil(
-                    (grid.top-grid.bottom+2.)/step_down))))]
-                source = dict(source, replay_rough_levels_mm=facing+ordinary)
-                grid = replace(grid, top=stock_top, dilation_cache={})
-                op['assumed_base_facing_levels_mm'] = facing
-        # Independent checker-side expected map uses the original kernel,
-        # separate from the path-time sweep below.
-        expected = raw_expected+rest_skin
-        operation_maps.append((si, grid, tool, tip, expected, source, step_down))
+        tool_maps[map_key] = prepared.raw_pair
+        if prepared.facing_levels:
+            op['assumed_base_facing_levels_mm'] = list(prepared.facing_levels)
+        operation_maps.append((si, prepared.grid, tool, prepared.tip,
+                               prepared.expected, prepared.source, prepared.step_down))
         op['unsupported_reason'] = None
     # A full raster centre path is compressed to timestamps; each voxel gets
     # the earliest centre whose cutting profile intersects it. Separate setup

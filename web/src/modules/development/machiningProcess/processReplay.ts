@@ -58,10 +58,16 @@ export async function decodeFullTipMap(spec: FullPathSpec, maxBytes = 80_000_000
   return {values,rows,cols,frame:[...frame],origin:[...origin],pitch:m.pitch_mm!,top:m.top_mm!,bottom:m.bottom_mm!};
 }
 
-/** Position on the producer's full raster rank clock. Returns safe height on bad data. */
-export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|undefined, tick:number): {x:number;y:number;z:number}|undefined {
-  const safe=Number.isFinite(spec.safe_link_height_mm)?spec.safe_link_height_mm!:map?.top??0;
-  if(!map||!Number.isFinite(tick)) return undefined;
+/** One operation's raster, checked once: the tip position for every rank of the producer's clock. */
+export type RasterWalk = { start:number; end:number; span:number; levelSize:number; rowSize:number; pointAt:(rank:number)=>{x:number;y:number;z:number;cutting:boolean} };
+const rasterWalks=new WeakMap<DecodedFullTipMap,{spec:FullPathSpec;walk:RasterWalk|undefined}>();
+export function rasterWalk(spec: FullPathSpec, map: DecodedFullTipMap|undefined): RasterWalk|undefined {
+  if(!map)return undefined;
+  const known=rasterWalks.get(map);if(known&&known.spec===spec)return known.walk;
+  const walk=prepareRasterWalk(spec,map);rasterWalks.set(map,{spec,walk});return walk;
+}
+function prepareRasterWalk(spec: FullPathSpec, map: DecodedFullTipMap): RasterWalk|undefined {
+  const safe=Number.isFinite(spec.safe_link_height_mm)?spec.safe_link_height_mm!:map.top;
   const regen=spec.regeneration??{}, start=Number(regen.start_tick), end=Number(regen.end_tick);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return undefined;
   const n=map.rows*map.cols, rough=spec.step_down_mm!=null || regen.stage==='rough';
@@ -71,18 +77,33 @@ export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|un
      (rough&&(!explicitLevels&&(!Number.isFinite(spec.step_down_mm)||spec.step_down_mm!<=0)||!!explicitLevels&&(explicitLevels.length!==levels||!explicitLevels.every(Number.isFinite)))))return undefined;
   const span=rough?levels*orderSpan:orderSpan;
   if(!Number.isSafeInteger(span)||span<1)return undefined;
-  const rank=Math.max(0,Math.min(span-1,Math.floor((Math.max(start,Math.min(end,tick))-start)/(end-start)*span)));
-  const cell=rank%n, visit=[...(spec.primary_rows??[]),...(spec.cleanup_rows??[])];
+  const visit=[...(spec.primary_rows??[]),...(spec.cleanup_rows??[])];
   if(visit.length!==map.rows||new Set(visit).size!==map.rows||visit.some(row=>!Number.isInteger(row)||row<0||row>=map.rows))return undefined;
-  const visitIndex=Math.floor(cell/map.cols),row=visit[visitIndex],col=visitIndex%2?map.cols-1-cell%map.cols:cell%map.cols;
-  const tip=map.values[row*map.cols+col];let active=Number.isFinite(tip),z=tip;
-  if(rough){const level=Math.floor(rank/n),levelZ=explicitLevels?.[level]??map.top-level*spec.step_down_mm!;active=active&&tip<=levelZ+map.pitch/2;z=levelZ;}
-  else if(rank<n){let lo=Infinity,hi=-Infinity;const finiteTip=(r:number,c:number)=>{const v=map.values[r*map.cols+c];return Number.isFinite(v)?v:map.top+1000;};
-    for(let y=Math.max(0,row-1);y<=Math.min(map.rows-1,row+1);y++)for(let x=Math.max(0,col-1);x<=Math.min(map.cols-1,col+1);x++){const v=finiteTip(y,x);lo=Math.min(lo,v);hi=Math.max(hi,v);}active=active&&hi-lo>map.pitch/2;
-  }
-  if(!active)z=safe;
-  const a=map.frame, x=map.origin[0]+col*map.pitch,y=map.origin[1]+row*map.pitch;
-  const out={x:a[0]*x+a[3]*y+a[6]*z,y:a[1]*x+a[4]*y+a[7]*z,z:a[2]*x+a[5]*y+a[8]*z}; return Object.values(out).every(Number.isFinite)?out:undefined;
+  const a=map.frame;
+  const finiteTip=(r:number,c:number)=>{const v=map.values[r*map.cols+c];return Number.isFinite(v)?v:map.top+1000;};
+  const pointAt=(wanted:number)=>{
+    const rank=Math.max(0,Math.min(span-1,Math.floor(wanted))),cell=rank%n;
+    const visitIndex=Math.floor(cell/map.cols),row=visit[visitIndex],col=visitIndex%2?map.cols-1-cell%map.cols:cell%map.cols;
+    const tip=map.values[row*map.cols+col];let cutting=Number.isFinite(tip),z=tip;
+    if(rough){const level=Math.floor(rank/n),levelZ=explicitLevels?.[level]??map.top-level*spec.step_down_mm!;cutting=cutting&&tip<=levelZ+map.pitch/2;z=levelZ;}
+    else if(rank<n){let lo=Infinity,hi=-Infinity;
+      for(let y=Math.max(0,row-1);y<=Math.min(map.rows-1,row+1);y++)for(let x=Math.max(0,col-1);x<=Math.min(map.cols-1,col+1);x++){const v=finiteTip(y,x);lo=Math.min(lo,v);hi=Math.max(hi,v);}cutting=cutting&&hi-lo>map.pitch/2;
+    }
+    if(!cutting)z=safe;
+    const x=map.origin[0]+col*map.pitch,y=map.origin[1]+row*map.pitch;
+    return {x:a[0]*x+a[3]*y+a[6]*z,y:a[1]*x+a[4]*y+a[7]*z,z:a[2]*x+a[5]*y+a[8]*z,cutting};
+  };
+  return {start,end,span,levelSize:n,rowSize:map.cols,pointAt};
+}
+export function rasterRank(walk:RasterWalk,tick:number):number {
+  return Math.max(0,Math.min(walk.span-1,Math.floor((Math.max(walk.start,Math.min(walk.end,tick))-walk.start)/(walk.end-walk.start)*walk.span)));
+}
+
+/** Position on the producer's full raster rank clock. Returns safe height on bad data. */
+export function fullRasterPosition(spec: FullPathSpec, map: DecodedFullTipMap|undefined, tick:number): {x:number;y:number;z:number}|undefined {
+  const walk=Number.isFinite(tick)?rasterWalk(spec,map):undefined;if(!walk)return undefined;
+  const {x,y,z}=walk.pointAt(rasterRank(walk,tick));
+  return [x,y,z].every(Number.isFinite)?{x,y,z}:undefined;
 }
 
 /** Use route timestamps rather than the number of retained display points. */

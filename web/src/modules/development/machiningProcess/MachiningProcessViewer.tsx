@@ -4,10 +4,11 @@ import { Alert, Box, Button, FormControl, MenuItem, Paper, Select, Slider, Stack
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, rawPoseTickForTimedRemoval, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
+import { createRemovalSurfaceWorker, decodeRemovalPayload, decodeFullTipMap, fullRasterPosition, operationSampleOffsets, pointAtRouteTick, rasterRank, rasterWalk, rawPoseTickForTimedRemoval, type RemovalEncoding, type FullPathSpec, type DecodedFullTipMap } from './processReplay';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { createFixtureGroup, createTable, createToolAssembly, frameCamera, placeTableForSetup, setupOrientation } from './processScene';
 import { PLAYBACK_SPEEDS, processTimeline } from './processTimeline';
+import { finishedPieces, pathTrail, rasterTrail, type TrailPieces } from './processTrail';
 import { correctAssumedViseSetups, reviewProcessContacts } from './processContactReview';
 
 export type ProcessPoint = { x:number; y:number; z:number; kind?:string; time_tick?:number; tick?:number };
@@ -38,15 +39,18 @@ const stageKey=(stage:string)=>stage==='rough'?'roughMilling':stage==='finish'?'
 const contactKey=(classification:string)=>({confirmed_physical:'contactConfirmed',assumed_fixture:'contactAssumedFixture',target_surface_grid:'contactTargetGrid',target_removal_unresolved:'contactTargetUnresolved',assumed_assembly:'contactAssumedAssembly',shank_geometry_unresolved:'contactShankUnresolved',shank_clearance_unresolved:'contactShankUnresolved',unresolved_material_contact:'contactMaterialUnresolved'} as Record<string,string>)[classification]??'contactUnknown';
 function clipPathSegment(a:THREE.Vector3,b:THREE.Vector3,limit:number):[THREE.Vector3,THREE.Vector3]|undefined {let low=0,high=1;for(const axis of ['x','y','z'] as const){const start=a[axis],delta=b[axis]-start;if(Math.abs(delta)<1e-12){if(start< -limit||start>limit)return undefined;continue;}const t0=(-limit-start)/delta,t1=(limit-start)/delta;low=Math.max(low,Math.min(t0,t1));high=Math.min(high,Math.max(t0,t1));if(low>high)return undefined;}return [a.clone().lerp(b,low),a.clone().lerp(b,high)];}
 const decodeView=(v:unknown):{fraction:number}|null=>{if(!v||typeof v!=='object'||Array.isArray(v))return null;const p=v as {version?:unknown;fraction?:unknown};return p.version===3&&typeof p.fraction==='number'&&Number.isFinite(p.fraction)?{fraction:Math.max(0,Math.min(1,p.fraction))}:null;};
+type DrawnTrail = { cut:{line:THREE.LineSegments;ends:number[]}; link:{line:THREE.LineSegments;ends:number[]}; recent:number };
+/** Shows only what the tip has already travelled; moves above the part disappear after a short while. */
+function drawTrail(trail:DrawnTrail,clock:number){trail.cut.line.geometry.setDrawRange(0,finishedPieces(trail.cut.ends,clock)*2);const first=finishedPieces(trail.link.ends,clock-trail.recent),last=finishedPieces(trail.link.ends,clock);trail.link.line.geometry.setDrawRange(first*2,(last-first)*2);}
 function disposeTree(root:THREE.Object3D){root.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();const mats=Array.isArray(m.material)?m.material:[m.material];mats.filter(Boolean).forEach(x=>x.dispose());});}
 
 /** Replays the stored removal field and stored paths. It never synthesizes a path or a target shape. */
 export type MachiningViewerController = { seek:(fraction:number)=>void; getState:()=>{fraction:number;operationId:string|null;requestedTick:number;renderedTick:number|null;poseReady:boolean;setupReady:boolean} };
 export default function MachiningProcessViewer({data,t,onClose,memoryKey,onControllerReady}:{data:MachiningProcessData;t:(key:string,vars?:Record<string,unknown>)=>string;onClose:()=>void;memoryKey:string;onControllerReady?:(controller:MachiningViewerController)=>void}) {
   const theme=useTheme();
-  const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
+  const canvasHost=useRef<HTMLDivElement>(null), cutterRef=useRef<THREE.Group|null>(null), stockRef=useRef<THREE.Mesh|null>(null), stockPivotRef=useRef<THREE.Group|null>(null), sceneRootRef=useRef<THREE.Group|null>(null), tableRef=useRef<THREE.Mesh|null>(null), markerRef=useRef<THREE.Mesh|null>(null), pathRootRef=useRef<THREE.Group|null>(null), trailRef=useRef<DrawnTrail|null>(null), fixtureGroups=useRef<Map<number,THREE.Group>>(new Map()), stockCutoff=useRef({value:-1}), surfaceRevision=useRef(0), requestSceneDraw=useRef<()=>void>(()=>{}), surfaceWorker=useRef<ReturnType<typeof createRemovalSurfaceWorker>|null>(null), homeRef=useRef<()=>void>(()=>{}), sceneRef=useRef<THREE.Scene|null>(null);
   const saved=useMemo(()=>readView(`machining.process.${memoryKey}`,decodeView),[memoryKey]);
-  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.speed',v=>PLAYBACK_SPEEDS.find(s=>s===v)??null)??1),[showPath,setShowPath]=useState(false);
+  const [whole,setWhole]=useState(()=>saved?.fraction??0),[playing,setPlaying]=useState(false),[speed,setSpeed]=useState(()=>readView('machining.process.speed',v=>PLAYBACK_SPEEDS.find(s=>s===v)??null)??1),[showPath,setShowPath]=useState(()=>readView('machining.process.path',v=>v===true?true:null)??false);
   const timeline=useMemo(()=>processTimeline(data.operations),[data.operations]);
   const position=timeline.locate(whole),opIndex=position.index,fraction=position.local;
   const op=timeline.entries[opIndex];
@@ -67,6 +71,11 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
   const cutoff=typeof op?.time_start_tick==='number'&&typeof op?.time_end_tick==='number'
     ? Math.floor(op.time_start_tick+(op.time_end_tick-op.time_start_tick+1)*fraction)-1
     : (offsets[data.operations.indexOf(op)]??0)+Math.floor((op?.path.length??0)*fraction)-1;
+  const rawTick=rawPoseTickForTimedRemoval(op?.motion_clock,op?.full_path_spec?.regeneration?.start_tick??NaN,op?.full_path_spec?.regeneration?.end_tick??NaN,cutoff);
+  const walk=op?.full_path_spec?.tip_map?rasterWalk(op.full_path_spec,fullTipMap):undefined;
+  const pathStamped=!!op?.path.length&&typeof (op.path[0].time_tick??op.path[0].tick)==='number';
+  const trailClock=walk?rasterRank(walk,rawTick):pathStamped?cutoff+1:fraction*(op?.path.length??0);
+  const trailLevel=walk?Math.floor(trailClock/walk.levelSize):0;
   const visibleContact=reviewedContacts.find(c=>c.operation_id===op?.id&&c.displayColor==='red'&&c.point_mm?.length===3&&(c.tick===undefined||c.tick<=cutoff));
   const selectOp=(i:number)=>{setWhole(timeline.marks[Math.max(0,Math.min(timeline.entries.length-1,i))]??0);setPlaying(false);};
   const seekWhole=(value:number)=>{setWhole(Math.max(0,Math.min(1,value)));setPlaying(false);};
@@ -114,14 +123,21 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     const root=pathRootRef.current,center=stockPivotRef.current?.userData.center as number[]|undefined;
     if(!root||!center)return;
     while(root.children.length){const child=root.children[0];root.remove(child);disposeTree(child);}
-    if(!showPath||!op)return;
-    const dims=shape.map(v=>v*(data.stock.pitch_mm??0)),limit=Math.max(...dims,1)*1.5;
-    const local=(p:ProcessPoint)=>new THREE.Vector3(p.x-center[0],p.y-center[1],p.z-center[2]);
-    const cut:number[]=[],rapid:number[]=[];
-    for(let i=1;i<op.path.length;i++){const a=op.path[i-1],b=op.path[i],target=b.kind==='rapid'?rapid:cut,segment=clipPathSegment(local(a),local(b),limit);if(segment){const [p,q]=segment;target.push(p.x,p.y,p.z,q.x,q.y,q.z);}}
-    for(const [values,dashed] of [[cut,false],[rapid,true]] as const){if(!values.length)continue;const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));const material=dashed?new THREE.LineDashedMaterial({color:'#65747d',dashSize:.8,gapSize:.6,transparent:true,opacity:.75}):new THREE.LineBasicMaterial({color:'#3f6b8c',transparent:true,opacity:.8});const line=new THREE.LineSegments(geometry,material);if(dashed)line.computeLineDistances();root.add(line);}
+    trailRef.current=null;
+    if(!showPath||!op){requestSceneDraw.current();return;}
+    const dims=shape.map(v=>v*(data.stock.pitch_mm??0)),limit=Math.max(...dims,1)*1.5,lift=(data.stock.pitch_mm??0)*.35;
+    const stamps=op.path.map(point=>point.time_tick??point.tick);
+    const trail=walk?rasterTrail(walk,trailLevel*walk.levelSize):pathTrail(op.path,index=>stamps[index]??index);
+    const spindle=(walk&&fullTipMap?fullTipMap.frame.slice(6,9):[0,0,0]).map(v=>v*lift);
+    const local=(values:number[],i:number)=>new THREE.Vector3(values[i]-center[0]+spindle[0],values[i+1]-center[1]+spindle[1],values[i+2]-center[2]+spindle[2]);
+    const lines=(pieces:TrailPieces,color:string,opacity:number)=>{const values:number[]=[],ends:number[]=[];for(let i=0;i<pieces.ends.length;i++){const segment=clipPathSegment(local(pieces.positions,i*6),local(pieces.positions,i*6+3),limit);if(segment){const [p,q]=segment;values.push(p.x,p.y,p.z,q.x,q.y,q.z);ends.push(pieces.ends[i]);}}const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));geometry.setDrawRange(0,0);const line=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity}));line.frustumCulled=false;root.add(line);return {line,ends};};
+    trailRef.current={cut:lines(trail.cut,'#e0561f',.95),link:lines(trail.link,'#65747d',.45),recent:walk?walk.rowSize*2:Infinity};
+    drawTrail(trailRef.current,trailClock);
     requestSceneDraw.current();
-  },[showPath,op,shape,data.stock.pitch_mm,removal]);
+  // The clock only moves the visible end of the line; it must not rebuild the line.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[showPath,op,shape,data.stock.pitch_mm,removal,walk,trailLevel,fullTipMap]);
+  useEffect(()=>{if(trailRef.current){drawTrail(trailRef.current,trailClock);requestSceneDraw.current();}},[trailClock]);
   useEffect(()=>{
     stockCutoff.current.value=cutoff;
     const revision=surfaceWorker.current?.setCutoff(cutoff,op?.time_start_tick,op?.time_end_tick);
@@ -161,7 +177,7 @@ export default function MachiningProcessViewer({data,t,onClose,memoryKey,onContr
     <Box ref={canvasHost} data-testid="machining-process-scene" data-requested-tick={cutoff} data-rendered-tick={renderedTick??''} data-pose-ready={!op?.full_path_spec?.tip_map||!!fullTipMap} data-setup-ready={position.turn>=1} role="img" aria-label={t('machining.processTitle')} sx={{width:'100%',height:{xs:300,sm:430},touchAction:'none',overflow:'hidden'}} />
     {visibleContact&&<Alert severity="error" sx={{my:.5}}>{t(`machining.${contactKey(visibleContact.classification)}`)}</Alert>}
     <Stack direction="row" gap={.7} alignItems="center" flexWrap="wrap" sx={{mt:1}}>
-      <Button onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={timeline.total<=0}>{playing?t('machining.pause'):t('machining.play')}</Button><Button onClick={()=>setShowPath(v=>!v)} variant={showPath?'contained':'text'}>{t('machining.path')}</Button><Button onClick={()=>homeRef.current()}>{t('machining.home')}</Button>
+      <Button onClick={()=>{if(whole>=1)setWhole(0);setPlaying(v=>!v);}} disabled={timeline.total<=0}>{playing?t('machining.pause'):t('machining.play')}</Button><Button onClick={()=>{writeView('machining.process.path',!showPath);setShowPath(!showPath);}} variant={showPath?'contained':'text'}>{t('machining.path')}</Button><Button onClick={()=>homeRef.current()}>{t('machining.home')}</Button>
       <Button onClick={()=>selectOp(opIndex-1)} disabled={opIndex<=0}>{t('machining.previous')}</Button><Button onClick={()=>selectOp(opIndex+1)} disabled={opIndex>=timeline.entries.length-1}>{t('machining.next')}</Button>
       <ToggleButtonGroup size="small" exclusive value={speed} onChange={(_,v)=>{if(v!==null){setSpeed(v as number);writeView('machining.process.speed',v);}}} aria-label={t('machining.speed')}>{PLAYBACK_SPEEDS.map(s=><ToggleButton key={s} value={s} sx={{px:.9,py:.3,textTransform:'none'}}>{s}×</ToggleButton>)}</ToggleButtonGroup>
       <Slider sx={{flex:'1 1 130px',minWidth:120}} min={0} max={1} step={.0001} value={whole} marks={timeline.marks.map(value=>({value}))} onChange={(_,v)=>seekWhole(v as number)} aria-label={t('machining.progress')} />

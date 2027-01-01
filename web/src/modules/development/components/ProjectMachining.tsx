@@ -1,7 +1,7 @@
 import MachineRouteTable, { MachineRouteSelector } from './MachineRouteTable';
 import { chooseMachineRoute, type MachineRoute } from '../machineRoutes';
 import MachiningTools from './MachiningTools';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, MenuItem, Paper, Select, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { Box3, Group, MeshBasicMaterial, type Mesh, type Object3D } from 'three';
 import { makeGltfLoader, type ObjectSceneAdapter, type PartGroup } from '../../viewer3d';
@@ -10,6 +10,8 @@ import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { openingCadModel } from '../../../components/model3d/cadViewState';
 import { machiningText } from '../machiningText';
+import type { MachiningProcessData } from '../machiningProcess/MachiningProcessViewer';
+const MachiningProcessViewer = lazy(() => import('../machiningProcess/MachiningProcessViewer'));
 import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
 export interface MachiningPartSummary {
@@ -20,6 +22,7 @@ export interface MachiningModel {
   display_version?: number; last_finished_version?: number; result_sha256?: string; error?: string; reason?: string;
 }
 export interface MachiningPartRecord {
+  process?: { available?: boolean; schema_version?: number; bytes?: number; sha256?: string; file?: string; reason?: string; route_id?: string };
   machine_routes?: MachineRoute[];
   setup_notes?: Array<{reason:string;direction?:number[]}>;
   resolution?: { reach_grid_mm: number };
@@ -119,17 +122,23 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const [selectedOp, setSelectedOp] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
+  const [processData,setProcessData]=useState<MachiningProcessData|null>(null);
+  const [processLoading,setProcessLoading]=useState(false);
+  const [processError,setProcessError]=useState('');
+  const processRequest=useRef(0);
   const viewer = useRef<ModelCanvasHandle>(null);
   const model = newestFinishedModel(list?.models ?? [], chosen.model) ?? openingMachiningModel(projectId, list?.models ?? []);
   const summary = model?.parts.find((p) => p.id === chosen.part) ?? model?.parts.find((p) => p.machined) ?? model?.parts[0];
   const editable = canEdit && list?.can_edit === true;
   const finishedVersion = model && completedVersion(model);
   const visibleRecord = summary?.machined && model?.state !== 'no_parts' && recordKey === `${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256 ?? ''}` ? record : null;
+  const processMemoryKey=`${projectId}:${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256??''}`;
   const routeMemory = `machining.route.${projectId}.${model?.model_id}.${summary?.id}`;
   const [routePick, setRoutePick] = useState<{key:string;id:string|null}>({key:'',id:null});
   const rememberedRoute = routePick.key === routeMemory ? routePick.id : readView(routeMemory,v=>typeof v==='string'?v:null);
   const activeRoute = chooseMachineRoute(visibleRecord?.machine_routes ?? [], rememberedRoute);
   const displayedRoute = activeRoute ?? visibleRecord?.machine_routes?.find(r=>r.id==='mill');
+  const processMatchesRoute=!visibleRecord?.process?.route_id||visibleRecord.process.route_id===displayedRoute?.id;
   const activeOperations = displayedRoute?.operations ?? visibleRecord?.route ?? [];
   const pickRoute = (id:string) => {setRoutePick({key:routeMemory,id});writeView(routeMemory,id);setSelectedOp(null);setSelectedIssue(null);};
   const routeScene = useMemo(() => {
@@ -225,6 +234,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     void load();
     return () => { live = false; controller.abort(); };
   }, [projectId, model?.model_id, model?.state, model?.result_sha256, finishedVersion, summary?.id, summary?.machined, summary?.state]);
+  useEffect(()=>{processRequest.current+=1;setProcessData(null);setProcessLoading(false);setProcessError('');},[processMemoryKey]);
   const changeParts = async (id: string, patch: { machined?: boolean; material?: string }) => {
     if (!model || !editable) return;
     setBusy(true);
@@ -245,6 +255,14 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
     try { await developmentApi.requestMachining(projectId, model.model_id, model.version); await refresh(); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
+  };
+  const showProcess = async () => {
+    if(!model||!summary||!visibleRecord?.process?.available||!processMatchesRoute||!finishedVersion)return;
+    const request=++processRequest.current;const key=processMemoryKey;
+    setProcessLoading(true);setProcessError('');setProcessData(null);
+    try { const data=await developmentApi.machiningProcess(projectId,model.model_id,finishedVersion,summary.id,model.result_sha256) as MachiningProcessData;if(request===processRequest.current&&key===processMemoryKey)setProcessData(data); }
+    catch(e){if(request===processRequest.current)setProcessError(String(e));}
+    finally{if(request===processRequest.current)setProcessLoading(false);}
   };
   const onSceneSelect = (name: string | null) => {
     const region = visibleRecord?.regions?.find((r) => name === r.mesh_node || name === `region:${r.id}`);
@@ -306,6 +324,13 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             contextLostText={t('machining.noScene')} noViewText={t('machining.noScene')}
             onReady={(ready) => { if (ready) viewer.current?.view('iso'); }} />
         </Box>
+        <Stack direction="row" gap={1} alignItems="center" sx={{mt:1}}>
+          <Button variant="outlined" disabled={!visibleRecord.process?.available||!processMatchesRoute||processLoading} onClick={()=>void showProcess()}>{processLoading?t('machining.processLoading'):t('machining.showProcess')}</Button>
+          {!visibleRecord.process?.available&&<Typography>{t('machining.processUnavailable')}</Typography>}
+          {!!visibleRecord.process?.available&&!processMatchesRoute&&<Typography>{t('machining.processRouteMismatch',{route:visibleRecord.process.route_id??''})}</Typography>}
+        </Stack>
+        {processError&&<Alert severity="error">{processError}</Alert>}
+        {processData&&processMatchesRoute&&<Suspense fallback={<CircularProgress size={18} aria-label={t('machining.processLoading')} />}><MachiningProcessViewer data={processData} memoryKey={processMemoryKey} t={t} onClose={()=>{processRequest.current+=1;setProcessData(null);}} /></Suspense>}
         {sceneLegend.length > 0 && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: .5 }}><Typography>{t('machining.legend')}</Typography>{displayedRoute?.tool_colors && Object.entries(displayedRoute.tool_colors).map(([name,color])=><Tooltip key={name} title={name}><Chip size="small" label={name} sx={{borderLeft:`8px solid ${color}`,maxWidth:300}} /></Tooltip>)}{sceneLegend.filter(item=>!displayedRoute?.tool_colors || !['machinedRegion','smallCutterRegion'].includes(item.key)).map(({color,key})=><Chip key={`${key}:${color}`} size="small" label={t(`machining.${key}`)} sx={{ borderLeft: `8px solid ${color}` }} />)}</Stack>}
         <Typography sx={{ mt: 2, fontWeight: 700 }}>{t('machining.operations')}</Typography>
         {visibleRecord.machine_routes && <MachineRouteSelector routes={visibleRecord.machine_routes} active={activeRoute} onChange={pickRoute} t={t} />}

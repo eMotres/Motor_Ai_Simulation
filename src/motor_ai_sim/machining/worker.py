@@ -87,7 +87,8 @@ def engine_hash() -> str:
     root = Path(__file__).parent
     files = [root / name for name in ("worker.py", "extract.py", "parts.py", "engine.py", "catalogue.py", "tool_catalogue.json", "tool_selection.py", "thread_tools.py")] + [
              *sorted((root / "planner").glob("*.py")),
-             *sorted((root / "checker").glob("*.py"))]
+             *sorted((root / "checker").glob("*.py")),
+             *sorted((root / "process").glob("*.py"))]
     h = hashlib.sha256(VERSION.encode())
     for file in files:
         if file.is_file():
@@ -472,6 +473,8 @@ def process_model(model: Path, files: Path, out: Path,
                             raise ValueError("Part engine did not produce both record and scene")
                         shutil.copyfile(staging / "scene.glb", part_dir / "scene.glb.tmp")
                         os.replace(part_dir / "scene.glb.tmp", part_dir / "scene.glb")
+                    from .process.artifact import copy_artifact
+                    copy_artifact(prior if prior else staging, part_dir, payload)
                     payload = dict(payload)
                     payload.update({"id": key, "name": name, "component_material": component["material"],
                                     "material_given": component.get("material_given", True),

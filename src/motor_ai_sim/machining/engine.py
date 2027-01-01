@@ -69,6 +69,18 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     part["resolution"] = result["resolution"]
     part["tool_notes"] = result.get("tool_notes", [])
     part["setup_notes"] = result.get("setup_notes", [])
+    # Optional replay is computed in the existing isolated part worker.
+    try:
+        from .process import build_process, write_process
+        from .process.artifact import describe_artifact
+        replay = build_process(part, result, setups, model, catalogue, rates_data,
+                               triangles=triangles)
+        write_process(output / "process.json", replay)
+        part["process"] = describe_artifact(output)
+        part["process"]["route_id"] = replay.get("route_id")
+    except Exception as error:
+        # A visualization failure must not invalidate the machining check.
+        part["process"] = {"available": False, "reason": str(error)[:500]}
     atomic(output / "part.json", json.dumps(part, separators=(",", ":"), allow_nan=False).encode())
     atomic(output / "public.part.json", json.dumps(public_part(part, False), separators=(",", ":"), allow_nan=False).encode())
     return part

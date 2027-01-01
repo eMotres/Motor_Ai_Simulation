@@ -10,7 +10,7 @@ const enc = encodeURIComponent;
 export interface CadRight { editor: string | null; since: number | null; waiting: number; mine: boolean }
 export interface CadModel { id: string; title: string; version: number; published: number | null; projects: number; right: CadRight; for_work?: boolean;
   die?: string; config?: string; configs?: Record<string, unknown> | null; profile_differs?: boolean;
-  profile?: { locked?: boolean; differs?: boolean; locked_keys?: string[]; differences?: Array<{ name: string; model: unknown; catalogue: unknown }> } }
+  profile?: { locked?: boolean; differs?: boolean; locked_keys?: string[]; differences?: Array<{ name: string; model: unknown; catalogue: unknown }>; unlock_expires_at?: number | string | null } }
 export interface CadModelList { models: CadModel[]; can_edit: boolean; can_publish: boolean }
 export interface CadVersion { number: number; at: string; author: string; note: string; size: number; based_on: number | null; state: 'published' | 'draft'; packed_sha256?: string; packed_size?: number; profile_differs?: boolean }
 export type CadViewState = 'waiting' | 'building' | 'lost' | 'failed' | 'done';

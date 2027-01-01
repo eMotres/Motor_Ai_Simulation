@@ -58,7 +58,8 @@ def test_turning_split_preserves_cutting_time():
     assert sum(row['cutting_min'] for row in rows) == pytest.approx(12.)
     assert rows[0]['finished_area_mm2'] == 0
     assert rows[1]['removed_mm3'] == 0
-    assert rows[0]['tool_slots'] != rows[1]['tool_slots']
+    # One insert turns rough and finish: separate pieces are for milling cutters.
+    assert rows[0].get('tool_slots') == rows[1].get('tool_slots')
 
 
 @pytest.mark.parametrize('volume,area,stage',[(10.,0.,'rough'),(0.,10.,'finish')])
@@ -68,7 +69,7 @@ def test_unspecified_single_purpose_turning_stage_is_inferred(volume,area,stage)
     staged=_annotate_stages([row],_rates())
     assert len(staged)==1
     assert staged[0]['stage']==stage
-    assert staged[0]['tool_slots']==['TURN_OD:'+stage]
+    assert staged[0].get('tool_slots',['TURN_OD'])==['TURN_OD']
 
 
 def test_planned_milling_finisher_removes_only_active_skin(tmp_path):
@@ -146,7 +147,7 @@ def test_stock_turning_stage_survives_machine_conversion(tmp_path,stage,volume,a
     assert turning[0]['cutting_min']==pytest.approx(1.)
     assert turning[0]['finished_area_mm2']==area
     assert turning[0]['removed_mm3']==volume
-    assert turning[0]['tool_slots'][0].endswith(':'+stage)
+    assert not turning[0]['tool_slots'][0].endswith(':'+stage)
 def test_legacy_mixed_pass_without_rates_stays_unverified_without_double_counting():
     from motor_ai_sim.machining.planner.machine_routes import _annotate_stages, machine_totals
     operations = [{"id": "legacy", "type": "milling", "setup": "S1", "tool": "cutter",

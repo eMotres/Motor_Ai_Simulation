@@ -275,7 +275,8 @@ def test_small_corner_tool_receives_rest_not_bulk(tmp_path,angle):
     assert sum(o['removed_mm3'] for o in ops)==pytest.approx(100000.)
     assert sum(o['removed_mm3'] for o in fine)<100.
     assert sum(o['finished_area_mm2'] for o in fine)<=1.
-    assert route['totals']['tool_allowance_min']==4.
+    # Three pieces: 12 mm rough, 12 mm finish, one 2 mm cutter for both passes.
+    assert route['totals']['tool_allowance_min']==6.
     assert 'faster_with_more_tools' not in route
 
 

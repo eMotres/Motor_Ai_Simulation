@@ -56,10 +56,15 @@ def cover_candidates(coverage, objective, max_keys=9, deadline=None):
             for item in items:mask|=coverage[item]
             return mask==universe
         proposals={}
-        def offer(items):
+        def offer(items, force=False):
             key=frozenset(items)
-            if key not in proposals and covers(items) and (not proposals or time.monotonic()<deadline):
+            if key not in proposals and covers(items) and (force or not proposals or time.monotonic()<deadline):
                 proposals[key]=(list(items),objective(list(items)))
+        # A universal finisher is the smallest possible checked cover. Test
+        # these before any expensive full-set objective or greedy descent;
+        # otherwise a short deadline can hide the only two-piece route.
+        for key in keys:
+            if coverage[key]==universe:offer([key],force=True)
         offer(keys)
         # Generate cardinality-directed complete covers from every forced
         # starter. This gives the model optimizer alternate shared tool sets.
@@ -110,13 +115,51 @@ def cover_candidates(coverage, objective, max_keys=9, deadline=None):
     return complete,proven
 
 
+def physical_piece_slot(op):
+    """Return the magazine slot for an operation's physical cutter.
+
+    Rough and finish are normally separate pieces even when they share a
+    catalogue item.  A cutter that fits a genuinely narrow place (3 mm or
+    less) is the exception: it can pre-cut and finish that place with one
+    physical piece.  The stage remains explicit on each operation.
+    """
+    catalogue_id = op.get('catalogue_id') or op.get('tool') or 'unselected:' + op.get('type', 'operation')
+    stage = op.get('stage')
+    diameter = op.get('diameter_mm')
+    shared = (op.get('milling_selection') and stage in ('rough', 'finish')
+              and diameter is not None and float(diameter) <= 3.0 + 1e-9
+              and (op.get('small_place_checked', False) or op.get('use_shared_small_piece', False)))
+    if shared:
+        op['small_shared_piece'] = True
+        if op.get('small_place_checked'):
+            op['operation_note'] = 'one small cutter for both'
+        return f'{catalogue_id}:shared_small'
+    if op.get('machine') == 'lathe':
+        return str(catalogue_id)
+    return f'{catalogue_id}:{stage}' if stage in ('rough', 'finish') else str(catalogue_id)
+
+
 def machine_totals(operations, machine, tool_cost_min=2.):
     """Cutting, rapids, exchanges and one setting allowance per unique tool."""
     rapid=float(machine.get('rapid_fraction',.15));change=float(machine.get('tool_change_min',.4))
     setups={};tools=set();used_slots=set();missing_slots=set();previous={}
+    shared_small_ids={op.get('catalogue_id') for op in operations
+        if op.get('milling_selection') and op.get('stage')=='rough'
+        and op.get('small_place_checked') and float(op.get('diameter_mm') or 1e9)<=3.+1e-9}
+    for op in operations:
+        if (op.get('milling_selection') and op.get('stage')=='finish'
+                and op.get('catalogue_id') in shared_small_ids):
+            op['use_shared_small_piece']=True
     for index,op in enumerate(operations,1):
         key=op['setup'];cut=op.get('cutting_min');tool=op.get('tool')
-        slots=op.get('tool_slots') or [tool or 'unselected:'+op.get('type','operation')]
+        slots=op.get('tool_slots') or [physical_piece_slot(op)]
+        # Normalize legacy stage slots and collapse a checked narrow cutter's
+        # two passes to one physical magazine piece.
+        if op.get('milling_selection') and op.get('stage') in ('rough','finish'):
+            slots=[physical_piece_slot(op)]
+        op['tool_slots']=list(slots)
+        if len(slots)==1:op['tool_piece_slot']=slots[0]
+        else:op.pop('tool_piece_slot',None)
         exchange=0.;allowance=0.
         for slot in slots:
             if previous.get(key)!=slot:exchange+=change
@@ -133,10 +176,11 @@ def machine_totals(operations, machine, tool_cost_min=2.):
         else:
             for field in ('cutting_min','other_min','total_min'):subtotal[field]+=op[field]
     total={field:sum(s[field] for s in setups.values()) for field in ('cutting_min','other_min','total_min')}
-    rough_slots={slot for op in operations if op.get('stage')=='rough' for slot in (op.get('tool_slots') or [])}
-    finish_slots={slot for op in operations if op.get('stage')=='finish' for slot in (op.get('tool_slots') or [])}
+    rough_slots={slot for op in operations if op.get('stage')=='rough' for slot in op['tool_slots']}
+    finish_slots={slot for op in operations if op.get('stage')=='finish' for slot in op['tool_slots']}
     milling_ids={op['catalogue_id'] for op in operations if op.get('milling_selection') and op.get('catalogue_id')}
     total.update(tool_allowance_min=len(used_slots)*tool_cost_min,tool_allowance_assumed=True,setup_count=len(setups),tool_count=len(used_slots),tools=sorted(tools),missing_tool_count=len(missing_slots),
+                 physical_piece_slots=sorted(used_slots),
                  rough_tool_count=len(rough_slots),finish_tool_count=len(finish_slots),milling_cutter_count=len(milling_ids),milling_cutter_ids=sorted(milling_ids),
                  complete=all(s['complete'] for s in setups.values()),setups=list(setups.values()))
     return total
@@ -174,7 +218,7 @@ def _annotate_stages(operations, rates):
             for piece, stage in ((rough, 'rough'), (finish, 'finish')):
                 piece['stage'] = stage; piece['tool_piece'] = stage
                 slots = op.get('tool_slots') or [op.get('tool') or 'unselected:turning']
-                piece['tool_slots'] = [f'{slot}:{stage}' for slot in slots]
+                piece['tool_slots'] = list(slots)
             finish['allowance_mm'] = rates['turning']['radial_stock_left_mm']
             finish['allowance_source'] = 'active material rates (turning.radial_stock_left_mm); default_rates.json assumption'
             staged.extend((rough, finish)); continue
@@ -221,7 +265,7 @@ def _annotate_stages(operations, rates):
         # A rough and a finish cutter are separate physical pieces.  Preserve
         # ``tool`` (catalogue identity) for compatibility while making the
         # machine accounting distinguish the two pieces.
-        if stage in ('rough', 'finish'):
+        if stage in ('rough', 'finish') and op.get('machine') != 'lathe':
             slots=op.get('tool_slots') or ([op['tool']] if op.get('tool') else ['unselected:'+kind])
             op['tool_slots']=[slot if slot.endswith(':'+stage) else f'{slot}:{stage}' for slot in slots]
         staged.append(op)
@@ -230,13 +274,34 @@ def _annotate_stages(operations, rates):
 
 def merge_operations(operations):
     merged={};order={'turning':0,'roughing':0,'milling':1,'countersink':1,'reaming':2,'drilling':2,'threading':3}
+    def rest_pass(op):
+        return {key:op.get(key) for key in ('rest_removed_mm3','allowance_removed_mm3',
+            'rest_requested_mm3','rest_allocated_mm3','rest_volume_source',
+            'rougher_reachable_area_fraction',
+            'rest_width_mm','rest_depth_mm','rest_width_passes','rest_depth_passes',
+            'rest_path_mm','rest_ae_mm','rest_ap_mm','rest_cutting_min',
+            'rest_width_source','rest_depth_source','unquantified_rest_area_mm2') if key in op}
     for op in operations:
-        key=(op['machine'],op['setup'],op.get('tool') or op['id'],op.get('stage'))
-        if key not in merged:merged[key]=copy.deepcopy(op);continue
+        key=(op['machine'],op['setup'],op.get('tool') or op['id'],op.get('stage'),
+             bool(op.get('small_place_checked')))
+        if key not in merged:
+            merged[key]=copy.deepcopy(op)
+            if op.get('rest_removed_mm3') or op.get('rest_cutting_min') or op.get('allowance_removed_mm3') or op.get('unquantified_rest_area_mm2'):
+                merged[key]['rest_passes']=[rest_pass(op)]
+            continue
         row=merged[key]
         for field in ('cutting_min','removed_mm3','finished_area_mm2'):
             a,b=row.get(field),op.get(field)
             row[field]=None if field=='cutting_min' and (a is None or b is None) else (a or 0)+(b or 0)
+        if op.get('rest_removed_mm3') or op.get('rest_cutting_min') or op.get('allowance_removed_mm3') or op.get('unquantified_rest_area_mm2'):
+            row.setdefault('rest_passes',[]).append(rest_pass(op))
+            for field in ('rest_removed_mm3','allowance_removed_mm3','rest_cutting_min',
+                          'rest_requested_mm3','rest_allocated_mm3','unquantified_rest_area_mm2'):
+                row[field]=float(row.get(field) or 0)+float(op.get(field) or 0)
+            for field in ('rest_width_mm','rest_depth_mm','rest_width_passes',
+                          'rest_depth_passes','rest_path_mm','rest_ae_mm','rest_ap_mm'):
+                row[field]=max(float(row.get(field) or 0),float(op.get(field) or 0))
+            row['rest_width_source']='maximum of subpasses; see rest_passes'
         row['regions']=sorted(set(row.get('regions',[])+op.get('regions',[])))
         for region,weight in op.get('region_weights',{}).items():row.setdefault('region_weights',{})[region]=row.get('region_weights',{}).get(region,0)+weight
         row['operations']=sorted(set(row.get('operations',[row['type']])+[op['type']]),key=lambda k:order.get(k,1))
@@ -248,6 +313,24 @@ def merge_operations(operations):
 
 
 def _bits(mask):return int.from_bytes(np.packbits(mask).tobytes(),'little')
+
+
+def _rest_pass_time(volume_mm3, surface_mm2, depth_mm, ae_mm, ap_mm, feed_mm_min, diameter_mm):
+    """Estimate full traverse time for a rectangular rest-stock band.
+
+    The band width is inferred from volume / finished surface area, not a
+    measured maximum. Each width and depth pass traverses the full inferred
+    path, including the final partial pass. This errs toward more time than
+    the continuous MRR estimate without multiplying volume by depth twice.
+    """
+    if volume_mm3<=0:return dict(cutting_min=0.,width_mm=0.,width_passes=0,depth_passes=0,path_mm=0.)
+    width=min(float(diameter_mm),float(volume_mm3)/max(float(surface_mm2),1e-9))
+    width=max(width,1e-9);depth=max(float(depth_mm),1e-9)
+    nwidth=max(1,int(np.ceil(width/max(float(ae_mm),1e-9))))
+    ndepth=max(1,int(np.ceil(depth/max(float(ap_mm),1e-9))))
+    path=float(volume_mm3)/(width*depth)
+    return dict(cutting_min=nwidth*ndepth*path/max(float(feed_mm_min),1e-9),
+                width_mm=width,width_passes=nwidth,depth_passes=ndepth,path_mm=path)
 
 
 def add_machine_routes(data,check,model,witnesses,source,rates):
@@ -298,7 +381,8 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
     def details(tool):
         row=definitions.get(tool.get('catalogue_id'),{})
         return {'tool':tool.get('name'),'catalogue_id':row.get('id'),'article':row.get('article'),
-                'source_url':row.get('source_url'),'diameter_mm':tool.get('diameter')}
+                'source_url':row.get('source_url'),'diameter_mm':tool.get('diameter'),
+                'corner_radius_mm':tool.get('corner_radius',0)}
     def converted(op,kind):
         basis=op.get('basis',{});tool=records.get(op.get('tool'),{})
         cut=basis.get('cutting_min')
@@ -316,9 +400,9 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                 row['tool_slots']=['unselected:'+kind for key,kind in [('outside_volume_mm3','external turning'),('bore_volume_mm3','boring')] if basis.get(key,0)>0] or ['unselected:external turning']
         return row
     variants={v['id']:v for v in data['stock_variants']};routes=[]
-    search_deadline=time.monotonic()+3.
+    search_deadline=time.monotonic()+9.
     for rid,vid in [('lathe','round_turn_mill'),('mill','box_milling'),('lathe_mill','round_turn_mill')]:
-        route_deadline=min(search_deadline,time.monotonic()+1.4)
+        route_deadline=min(search_deadline,time.monotonic()+3.)
         variant=variants.get(vid);reasons=[];ops=[]
         if not variant:
             routes.append({'id':rid,'feasible':False,'reason_code':'no_turning_axis','reason':'No supported turning axis','operations':[],'totals':machine_totals([],machine)});continue
@@ -374,7 +458,7 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
         joint={key:mask for key,mask in joint.items() if mask}
         bases={ti:mill_time(0,0,tools[ti]['diameter'],rates,tools[ti]) for ti in union}
         local_faces={key:set(np.unique(faces[mask])) for key,mask in local.items()}
-        def milling_operations(selection, evidence=True):
+        def milling_operations(selection, evidence=True, common_rougher=None):
             chosen=[key for key in selection if isinstance(key,int)]
             chosen_drills=mandatory|{key for key in selection if isinstance(key,str)}
             drill_owned=forced.copy()
@@ -398,25 +482,50 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                     options=[pair for pair in options if pair[0]!=si];take=mask&remaining
                     if not take.any():continue
                     allocation.append((ti,si,take));remaining[take]=False
+            # Separate genuinely narrow witnesses before stock allocation.
+            # One selected small cutter may own both narrow and open surfaces;
+            # only the narrow partition may reuse its pre-cut piece.
+            partitioned=[]
+            for ti,si,take in allocation:
+                if tools[ti]['diameter']<=3.+1e-9:
+                    large_reach=np.zeros(n,bool)
+                    for (setup,other),mask in local.items():
+                        if tools[other]['diameter']>3.+1e-9:large_reach|=mask
+                    for part in (take&~large_reach,take&large_reach):
+                        if part.any():partitioned.append((ti,si,part))
+                else:partitioned.append((ti,si,take))
+            allocation=partitioned
             total_area=sum(float(areas[take].sum()) for ti,si,take in allocation)
+            setups_used={si for _,si,_ in allocation}
             roughers={}
-            for si in {si for _,si,_ in allocation}:
-                take=np.logical_or.reduce([take for _,s,take in allocation if s==si])
-                candidates=[ti for (s,ti),mask in local.items() if s==si and ti in chosen and np.any(mask&take)]
-                roughers[si]=max(candidates,key=lambda ti:bases[ti]['mrr_mm3_min'])
-            rest_requests=[];skin_requests=[];finish_areas=[]
+            for si in setups_used:
+                take=np.logical_or.reduce([part for _,s,part in allocation if s==si])
+                candidates=[ti for ti in union if (si,ti) in local and np.any(local[si,ti]&take)]
+                if common_rougher in candidates:
+                    roughers[si]=common_rougher
+                elif candidates:
+                    roughers[si]=max(candidates,key=lambda ti:bases[ti]['mrr_mm3_min'])
+            if common_rougher is not None and any(roughers.get(si)!=common_rougher for si in setups_used):
+                return []
+            if len(set(roughers.values()))>2:return []
+            rest_requests=[];skin_requests=[];finish_areas=[];rest_areas=[];unquantified_areas=[];small_only=[];depths=[]
             for ti,si,take in allocation:
                 tool=tools[ti];rougher=roughers[si];large=tools[rougher]['diameter'];small=tool['diameter']
                 area=float(areas[take].sum());skin=area*rates['roughing']['rest_skin_mm'];finish_area=0.
-                corner_stock=0.;floor_stock=0.
+                corner_stock=0.;floor_stock=0.;generic_stock=0.;unquantified_area=0.
                 local_depth=max((r.get('depth_mm',0) for r in check.get('strategy',[])
                     if r['setup']==check['setups'][si]['id'] and np.any(np.isin(faces,list(r.get('faces',[])))&take)),default=0.)
                 if not local_depth:
                     local_depth=max((r.get('depth_mm',0) for r in check.get('strategy',[])
                         if r['setup']==check['setups'][si]['id']),default=0.)
-                face_sums=np.bincount(face_lookup,weights=areas*take,minlength=len(face_values))
+                # The rougher has already removed bulk wherever its checked
+                # reach mask owns the witness. Charge corner/floor rest stock
+                # only on the finish cutter's rougher-inaccessible witnesses.
+                rough_reach=local.get((si,rougher),np.zeros(n,bool))
+                rest_take=take&~rough_reach
+                face_sums=np.bincount(face_lookup,weights=areas*rest_take,minlength=len(face_values))
                 for fi in np.flatnonzero(face_sums):
-                    fid=face_values[fi];face=model_faces.get(int(fid),{});face_area=float(face_sums[fi]);finish=face_area
+                    fid=face_values[fi];face=model_faces.get(int(fid),{});face_area=float(face_sums[fi])
                     if small<large and face.get('type')=='Cylinder' and face.get('internal') and 2*face['radius_mm']<large:
                         radius=face['radius_mm'];angle=face.get('u_span_rad',2*np.pi)
                         if angle>=np.pi-1e-5:
@@ -438,29 +547,63 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                         if widths:corner_stock+=face_area*min(widths)/2
                         if np.dot(face['normal'],check['setups'][si]['direction'])>1-1e-5:
                             floor_stock+=face_area*local_depth
-                    # Every assigned witness remains a finished surface. A
-                    # smaller cutter may need less local rest stock, but it
-                    # cannot leave the remaining assigned face unowned.
-                    finish_area+=finish
+                            if not local_depth:unquantified_area+=face_area
+                        elif not widths and local_depth:
+                            # A checked unreachable wall has no measured slot
+                            # width. Use the checked setup depth as a declared
+                            # conservative stock-band assumption.
+                            generic_stock+=face_area*local_depth
+                        elif not widths:unquantified_area+=face_area
+                    elif face.get('type')=='Toroid' and face.get('minor_radius_mm'):
+                        generic_stock+=face_area*float(face['minor_radius_mm'])
+                    elif local_depth:
+                        generic_stock+=face_area*local_depth
+                    else:unquantified_area+=face_area
+                # Every assigned witness remains a finished surface even
+                # where the common rougher pre-cut its floor or wall.
+                finish_area=area
                 # Floor prisms and wall/corner estimates describe the same
                 # stock. Use the larger, never count both volumes twice.
-                rest_requests.append(max(corner_stock,floor_stock));skin_requests.append(skin);finish_areas.append(finish_area)
+                rest_requests.append(max(corner_stock,floor_stock)+generic_stock);skin_requests.append(skin)
+                finish_areas.append(finish_area);rest_areas.append(float(areas[rest_take].sum()))
+                unquantified_areas.append(unquantified_area)
+                # The shared small cutter is justified only by witnesses that
+                # no checked larger cutter in this setup can enter.
+                narrow=(small<=3.+1e-9 and not any(np.any(take&mask)
+                    for (setup,other),mask in local.items()
+                    if tools[other]['diameter']>3.+1e-9))
+                small_only.append(narrow);depths.append(local_depth)
             # Geometric narrow-pocket/corner stock plus finishing skin. Allocate
             # once, conservatively capped by the containing-stock budget.
-            requested=sum(rest_requests)+sum(skin_requests);rest=min(budget,requested);bulk=max(0.,budget-rest)
-            def row(ti,si,removed,area,take,kind):
+            requested_rest=sum(rest_requests);requested_skin=sum(skin_requests)
+            roughable_area=sum(float(areas[take&local.get((si,roughers[si]),np.zeros(n,bool))].sum())
+                               for _,si,take in allocation)
+            roughable_fraction=min(1.,roughable_area/max(total_area,1e-12))
+            # The area-proportional stock split is an estimate, not a proof of
+            # residual volume. Keep its provenance separate from checked reach.
+            skin_total=min(budget,requested_skin)
+            rest_volume=min(max(0.,budget-skin_total),requested_rest,
+                            budget*(1.-roughable_fraction))
+            bulk=max(0.,budget-skin_total-rest_volume)
+            def row(ti,si,removed,area,take,kind,shared=False,extra_cut=0.,rest_meta=None):
                 tool=tools[ti];setup=check['setups'][si];basis=bases[ti]
                 holding=next((r for r in setup['cutter_coverage'] if r['cutter']==tool['name']),{})
                 weights={key:float(areas[take&mask].sum()) for key,mask in region_masks.items() if np.any(take&mask)} if evidence else {}
-                return dict(id=f'{kind}-{si}-{ti}',type=kind,title='Bulk roughing' if kind=='roughing' else 'Finishing',
+                output=dict(id=f'{kind}-{si}-{ti}',type=kind,title='Bulk roughing' if kind=='roughing' else 'Finishing',
                     setup=setup['id'],side_up=setup['direction'],machine='mill',regions=list(weights),region_weights=weights,
-                    cutting_min=removed/basis['mrr_mm3_min']+area/basis['finish_rate_mm2_min'],removed_mm3=removed,finished_area_mm2=area,
+                    cutting_min=removed/basis['mrr_mm3_min']+area/basis['finish_rate_mm2_min']+extra_cut,removed_mm3=removed,finished_area_mm2=area,
                     mrr_mm3_min=basis['mrr_mm3_min'],finish_rate_mm2_min=basis['finish_rate_mm2_min'],
                     assumed=True,rpm=basis['rpm'],feed_mm_min=basis['feed_mm_min'],ap_mm=basis['ap_mm'],ae_mm=basis['ae_mm'],
-                    stock_basis='narrow feature / corner rest stock plus finishing skin; assumed allocation' if kind=='milling' else 'bulk after preceding roughing; allocated once per setup',
+                    stock_basis=('narrow feature / corner rest stock plus finishing skin; estimated allocation'
+                                 if kind=='milling' else 'bulk stock estimated from checked rougher-reachable surface fraction'),
                     needed_stickout_mm=holding.get('needed_stickout_mm'),collet_size=tool.get('collet_size'),
                     needs_slim_nut=holding.get('needs_slim_nut',False),milling_selection=True,
-                    stage='rough' if kind=='roughing' else 'finish',**details(tool))
+                    stage='rough' if kind=='roughing' else 'finish',
+                    small_place_checked=shared,small_shared_piece=shared,
+                    operation_note='one small cutter for both' if shared else None,**details(tool))
+                if rest_meta:output.update(rest_meta)
+                if rest_meta:output['ae_mm']=rest_meta['rest_ae_mm']
+                return output
             for si in sorted({si for _,si,_ in allocation}):
                 take=np.logical_or.reduce([take for _,s,take in allocation if s==si])
                 # Any rougher must have checked coverage in this setup. The
@@ -468,11 +611,39 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                 rougher=roughers[si]
                 removed=bulk*float(areas[take].sum())/max(total_area,1e-12)
                 if removed>0:rows.append(row(rougher,si,removed,0.,take,'roughing'))
-            for (ti,si,take),request,area in zip(allocation,rest_requests,finish_areas):
-                removed=rest*request/max(requested,1e-12)
-                if removed>0:rows.append(row(ti,si,removed,0.,take,'roughing'))
-                skin=rest*skin_requests[len([r for r in rows if r.get('type')=='milling'])]/max(requested,1e-12)
-                rows.append(row(ti,si,skin,area,take,'milling'))
+            for index,((ti,si,take),request,area) in enumerate(zip(allocation,rest_requests,finish_areas)):
+                removed=rest_volume*request/max(requested_rest,1e-12)
+                skin=skin_total*skin_requests[index]/max(requested_skin,1e-12)
+                shared=bool(small_only[index] and removed>0)
+                if shared:
+                    rows.append(row(ti,si,removed,0.,take,'roughing',shared=True))
+                    removed=0.
+                # Rest machining with a finishing cutter is limited to 0.3D
+                # radial engagement. Count additional width/depth traversals
+                # against the same checked MRR rather than treating it as bulk.
+                basis=bases[ti];ae_cap=.3*tools[ti]['diameter']
+                ae_used=min(float(basis.get('ae_mm') or ae_cap),ae_cap)
+                ap_used=max(float(basis.get('ap_mm') or 0),1e-9)
+                # The checked strategy supplies depth where available. With
+                # no geometric depth, one rated axial pass is an explicit
+                # process assumption, not a claimed measured pocket depth.
+                depth=depths[index] if depths[index]>0 else ap_used
+                passes=_rest_pass_time(removed,rest_areas[index],depth,ae_used,ap_used,
+                                       basis['feed_mm_min'],tools[ti]['diameter'])
+                rest_cut=passes['cutting_min']
+                rest_meta=dict(rest_removed_mm3=removed,allowance_removed_mm3=skin,
+                    rest_requested_mm3=request,rest_allocated_mm3=removed,
+                    rougher_reachable_area_fraction=roughable_fraction,
+                    rest_volume_source='estimate: min(geometry rest requests, stock minus skin, stock * rougher-inaccessible surface fraction); allocated by request',
+                    rest_width_mm=passes['width_mm'],rest_depth_mm=depth,
+                    rest_width_passes=passes['width_passes'],rest_depth_passes=passes['depth_passes'],
+                    rest_path_mm=passes['path_mm'],rest_ae_mm=ae_used,rest_ap_mm=ap_used,
+                    rest_cutting_min=rest_cut,
+                    unquantified_rest_area_mm2=unquantified_areas[index],
+                    rest_width_source='estimated mean rest-band thickness: allocated volume / rougher-inaccessible checked area',
+                    rest_depth_source='checked setup strategy' if depths[index]>0 else 'one rated axial pass assumption')
+                rows.append(row(ti,si,removed+skin,area,take,'milling',shared=shared,
+                                extra_cut=rest_cut-removed/max(basis['mrr_mm3_min'],1e-9),rest_meta=rest_meta))
             return rows
         def objective(selection):
             rows=milling_operations(selection,evidence=False)+copy.deepcopy(ops)
@@ -560,8 +731,11 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
         # compared by the model-level catalogue union optimizer.
         candidate_frontier=[]
         if candidate_covers:
-            candidate_covers=[candidate_covers[0]]+sorted(candidate_covers[1:],
+            fastest_cover=candidate_covers[0]
+            ordered=sorted(candidate_covers,
                 key=lambda item:(len([key for key in item[0] if isinstance(key,int)]),item[1]))
+            candidate_covers=[fastest_cover]+[item for item in ordered if item is not fastest_cover]
+        min_finish_count=min((sum(isinstance(key,int) for key in item[0]) for item in candidate_covers),default=0)
         fixed_drills={key for key in selection if isinstance(key,str)}
         non_milling=[copy.deepcopy(op) for op in ops if not op.get('milling_selection')]
         def helix_signature(chosen):
@@ -573,23 +747,38 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
         original_helix=helix_signature(selection)
         frontier_deadline=route_deadline
         frontier_truncated=False
+        min_cover_attempts=0
         for candidate,score in candidate_covers:
-            if candidate_frontier and time.monotonic()>frontier_deadline:
+            candidate_finish_count=sum(isinstance(key,int) for key in candidate)
+            essential=candidate_finish_count==min_finish_count and min_cover_attempts<8
+            if candidate_frontier and time.monotonic()>frontier_deadline and not essential:
                 frontier_truncated=True;break
+            if essential:min_cover_attempts+=1
             if {key for key in candidate if isinstance(key,str)}!=fixed_drills:continue
             if helix_signature(candidate)!=original_helix:continue
-            mill_rows=milling_operations(candidate)
-            candidate_ops=merge_operations(_annotate_stages(mill_rows+copy.deepcopy(non_milling),rates))
-            candidate_totals=machine_totals(candidate_ops,machine,tool_cost)
-            ids=sorted({op['catalogue_id'] for op in candidate_ops
-                        if op.get('milling_selection') and op.get('catalogue_id')})
-            candidate_frontier.append(dict(operations=candidate_ops,totals=candidate_totals,
-                milling_tool_ids=ids,coverage_complete=coverage_complete,
-                checked_coverage_witnesses=int(np.count_nonzero(covered&eligible)),
-                raw_uncovered_witnesses=raw_uncovered_witnesses,
-                optimality_proven=cover_proven))
-            if len(candidate_frontier)>=128:
-                frontier_truncated=True;break
+            mill=[key for key in candidate if isinstance(key,int)]
+            common=[ti for ti in union if all((si,ti) in local and np.any(local[si,ti])
+                for si in {si for (si,other),mask in local.items() if other in mill and np.any(mask)})]
+            rougher_choices=[None]+common
+            for rougher in rougher_choices:
+                mill_rows=milling_operations(candidate,common_rougher=rougher)
+                if mill and not mill_rows:continue
+                candidate_ops=merge_operations(_annotate_stages(mill_rows+copy.deepcopy(non_milling),rates))
+                candidate_totals=machine_totals(candidate_ops,machine,tool_cost)
+                ids=sorted({op['catalogue_id'] for op in candidate_ops
+                            if op.get('milling_selection') and op.get('catalogue_id')})
+                candidate_frontier.append(dict(operations=candidate_ops,totals=candidate_totals,
+                    milling_tool_ids=ids,coverage_complete=coverage_complete,
+                    checked_coverage_witnesses=int(np.count_nonzero(covered&eligible)),
+                    raw_uncovered_witnesses=raw_uncovered_witnesses,
+                    optimality_proven=cover_proven,common_rougher=tools[rougher]['name'] if rougher is not None else None,
+                    bulk_rougher_count=len({op.get('catalogue_id') for op in candidate_ops
+                        if op.get('milling_selection') and op.get('stage')=='rough' and not op.get('small_place_checked')}),
+                    corner_radius_count=len({float(op['corner_radius_mm']) for op in candidate_ops
+                        if op.get('milling_selection') and float(op.get('corner_radius_mm') or 0)>0})))
+                if len(candidate_frontier)>=256:
+                    frontier_truncated=True;break
+            if frontier_truncated:break
         if not candidate_frontier:
             candidate_frontier=[dict(operations=copy.deepcopy(ops),totals=copy.deepcopy(totals),
                 milling_tool_ids=sorted({op['catalogue_id'] for op in ops if op.get('milling_selection') and op.get('catalogue_id')}),
@@ -599,8 +788,26 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
                 optimality_proven=False)]
         candidate_frontier.sort(key=lambda c:c['totals']['total_min'])
         fastest_candidate=candidate_frontier[0]['totals']['total_min']
-        candidate_frontier=[c for c in candidate_frontier if c['totals']['total_min']<=1.15*fastest_candidate+1e-8]
-        ops=copy.deepcopy(candidate_frontier[0]['operations']);totals=copy.deepcopy(candidate_frontier[0]['totals'])
+        cap=1.15*fastest_candidate+1e-8
+        within=[c for c in candidate_frontier if c['totals']['total_min']<=cap]
+        # Preserve the least-piece exception when the checked time cap and
+        # piece target conflict; the model selector can disclose that conflict.
+        fewest=min(candidate_frontier,key=lambda c:(c['totals']['tool_count'],c['totals']['total_min']))
+        if fewest not in within:within.append(dict(fewest,time_cap_exception=True))
+        # Equivalent operation sets arise from redundant checked cover subsets.
+        unique={}
+        for candidate in within:
+            signature=(tuple((op.get('setup'),op.get('tool_piece_slot'),op.get('stage'),
+                              round(float(op.get('finished_area_mm2') or 0),5)) for op in candidate['operations']),
+                       candidate.get('time_cap_exception',False))
+            if signature not in unique or candidate['totals']['total_min']<unique[signature]['totals']['total_min']:
+                unique[signature]=candidate
+        candidate_frontier=sorted(unique.values(),key=lambda c:(c['totals']['tool_count'],
+            c.get('bulk_rougher_count',3),c.get('corner_radius_count',0),c['totals']['total_min']))
+        selected=min((c for c in candidate_frontier if not c.get('time_cap_exception')),
+                     key=lambda c:(c['totals']['tool_count'],c.get('bulk_rougher_count',3),
+                                   c.get('corner_radius_count',0),c['totals']['total_min']))
+        ops=copy.deepcopy(selected['operations']);totals=copy.deepcopy(selected['totals'])
         unknown_tools=totals['missing_tool_count']
         if not totals['complete']:reasons.append(('unestimated_operations',sum(op['cutting_min'] is None for op in ops)))
         reason_code,count=reasons[0] if reasons else ('possible',0)
@@ -622,9 +829,10 @@ def add_machine_routes(data,check,model,witnesses,source,rates):
         routes.append(dict(id=rid,stock_variant=vid,feasible=not reasons,reason_code=reason_code,reason_count=count,
                            reason='' if not reasons else f'Not possible: {count} {labels.get(reason_code,reason_code)}',
                            operations=ops,totals=totals,candidate_frontier=candidate_frontier,
+                           fastest_checked_machine_min=fastest_candidate,
                            optimality_proven=cover_proven and not frontier_truncated and not drill_masks,
                            region_colors=colors,tool_colors=toolcolors,
-                           tool_selection='fewest catalogue milling types within 15 percent of fastest checked separated route; bounded search',tool_allowance_each_min=tool_cost,unknown_tool_count=unknown_tools,
+                           tool_selection='fewest physical pieces, then minutes, with checked reach and 15 percent time frontier; bounded search',tool_allowance_each_min=tool_cost,unknown_tool_count=unknown_tools,
                            owner_cost=variant['estimate'].get('owner_cost')))
     feasible=[r for r in routes if r['feasible']]
     fastest=min(feasible,key=lambda r:r['totals']['total_min'],default=None)

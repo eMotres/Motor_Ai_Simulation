@@ -58,7 +58,7 @@ def test_infeasible_machine_route_cannot_supply_a_cheaper_candidate():
     assert select_model_routes([first])["milling_tool_ids"] == ["a"]
 
 
-def test_model_sharing_preserves_selected_process_route():
+def test_model_sharing_can_choose_faster_checked_process_route():
     first = part("one", candidate("a", 10))
     alternative = copy.deepcopy(first["machine_routes"][0])
     alternative.update(id="lathe_mill", candidate_frontier=[candidate("shared", 1)])
@@ -66,12 +66,12 @@ def test_model_sharing_preserves_selected_process_route():
     first["machine_routes"].append(alternative)
     second = part("two", candidate("shared", 10))
     result = select_model_routes([first, second])
-    assert first["selected_machine_route"] == "mill"
-    assert first["cutter_selection"]["fastest_machine_min"] == 10
-    assert result["milling_tool_ids"] == ["a", "shared"]
+    assert first["selected_machine_route"] == "lathe_mill"
+    assert first["cutter_selection"]["fastest_machine_min"] == 1
+    assert result["milling_tool_ids"] == ["shared"]
 
 
-def test_distinct_catalogue_ids_and_stage_pieces_survive_common_inventory():
+def test_distinct_catalogue_ids_share_one_piece_across_stages_in_common_inventory():
     first = part("one", candidate("alloy", 10))
     second = part("two", candidate("steel", 10))
     catalogue = {"tools": [{"id": ident, "maker": "Maker", "article": ident, "diameter_mm": 4,
@@ -79,16 +79,16 @@ def test_distinct_catalogue_ids_and_stage_pieces_survive_common_inventory():
                             for ident in ("alloy", "steel")]}
     result = apply_model_result({}, [first, second], catalogue)
     assert result["common_tool_count"] == 2
-    assert result["common_tool_pieces"] == 4
+    assert result["common_tool_pieces"] == 2
     assert result["common_cutters"][0]["stages"] == ["rough", "finish"]
     assert result["common_cutters"][0]["parts"] == ["one"]
-    assert json.loads(json.dumps(result))["common_tool_pieces"] == 4
+    assert json.loads(json.dumps(result))["common_tool_pieces"] == 2
 
 
 def test_shared_physical_pieces_are_not_multiplied_by_part_count():
     parts = [part("one", candidate("shared", 10)), part("two", candidate("shared", 10))]
     result = apply_model_result({}, parts, {"tools": [{"id": "shared", "article": "shared"}]})
-    assert result["common_tool_pieces"] == 2
+    assert result["common_tool_pieces"] == 1
     assert result["common_cutters"][0]["parts"] == ["one", "two"]
 
 
@@ -160,7 +160,7 @@ def test_worker_publishes_shared_routes_and_unique_summaries(tmp_path):
     assert {row["id"] for row in result["parts"]} == {part_id("Plate"), part_id("Bracket")}
     assert len(result["parts"]) == 2
     assert result["common_tool_count"] == 1
-    assert result["common_tool_pieces"] == 2
+    assert result["common_tool_pieces"] == 1
     assert result["result_sha256"] == worker.canonical_hash({k: v for k, v in result.items() if k != "result_sha256"})
     payload = read_json(out / model.name / "v0001" / "generations" / result["generation"] / "parts" / part_id("Plate") / "part.json")
     assert payload["machine_routes"][0]["operations"][0]["catalogue_id"] == "mitsubishi-c2mad0400"

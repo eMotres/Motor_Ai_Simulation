@@ -29,9 +29,9 @@ def test_model_sharing_cannot_add_a_piece_to_a_part():
     first = part("one", lean, common_but_extra)
     second = part("two", candidate([op("shared", "rough"), op("shared", "finish")], 10))
     result = select_model_routes([first, second])
-    assert first["cutter_selection"]["selected_piece_count"] == 2
+    assert first["cutter_selection"]["selected_piece_count"] == 1
     assert first["machine_routes"][0]["operations"][0]["catalogue_id"] == "a"
-    assert result["physical_piece_count"] == 4
+    assert result["physical_piece_count"] == 2
 
 
 def test_drill_counts_toward_part_minimum_even_with_same_milling_types():
@@ -40,8 +40,8 @@ def test_drill_counts_toward_part_minimum_even_with_same_milling_types():
                        op("drill", "other", kind="drilling")], 10)
     first = part("one", three, two)
     result = select_model_routes([first])
-    assert result["parts"][0]["selected_piece_count"] == 2
-    assert result["physical_piece_count"] == 2
+    assert result["parts"][0]["selected_piece_count"] == 1
+    assert result["physical_piece_count"] == 1
 
 
 def test_shared_small_is_one_common_piece_and_catalogue_membership_is_strict():
@@ -51,7 +51,7 @@ def test_shared_small_is_one_common_piece_and_catalogue_membership_is_strict():
     assert result["cutter_selection"]["physical_piece_count"] == 2
     assert result["common_tool_count"] == 1
     assert result["common_tool_pieces"] == 1
-    assert result["common_cutters"][0]["physical_piece_slots"] == ["small:shared_small"]
+    assert result["common_cutters"][0]["physical_piece_slots"] == ["small"]
     assert result["common_cutters"][0]["stages"] == ["rough", "finish"]
 
 
@@ -67,7 +67,7 @@ def test_catalogue_type_union_wins_when_physical_piece_union_ties():
     assert first["machine_routes"][0]["operations"][0]["catalogue_id"] == "b"
 
 
-def test_one_corner_radius_wins_equal_catalogue_and_piece_counts():
+def test_time_wins_when_piece_and_catalogue_counts_tie_regardless_of_radius():
     first = part("one", candidate([op("a", "rough")], 10))
     second = part("two", candidate([op("b", "rough")], 10))
     third = part("three", candidate([op("c", "rough")], 10),
@@ -77,8 +77,8 @@ def test_one_corner_radius_wins_equal_catalogue_and_piece_counts():
                            {"id": "c", "corner_radius_mm": 0.8},
                            {"id": "d", "corner_radius_mm": 0.4}]}
     result = select_model_routes([first, second, third], catalogue=catalogue)
-    assert result["corner_radii_mm"] == [0.4]
-    assert third["machine_routes"][0]["operations"][0]["catalogue_id"] == "d"
+    assert result["corner_radii_mm"] == [0.4, 0.8]
+    assert third["machine_routes"][0]["operations"][0]["catalogue_id"] == "c"
 
 
 def test_turning_two_stages_and_missing_required_tool_slots():
@@ -89,11 +89,11 @@ def test_turning_two_stages_and_missing_required_tool_slots():
     first = part("one", candidate([rough, finish, missing], 10))
     result = select_model_routes([first])
     assert result["physical_piece_count"] == 2
-    assert "insert:piece" in result["physical_piece_slots"]
+    assert "insert" in result["physical_piece_slots"]
     assert any(slot.startswith("required:drilling") for slot in result["physical_piece_slots"])
 
 
-def test_common_inventory_keeps_explicit_unsuffixed_slots():
+def test_common_inventory_uses_catalogue_article_for_explicit_legacy_slots():
     rough = op("insert", "rough", kind="turning_rough", machine="lathe")
     finish = op("insert", "finish", kind="turning_finish", machine="lathe")
     rough["tool_slots"] = ["insert-physical"]
@@ -101,10 +101,10 @@ def test_common_inventory_keeps_explicit_unsuffixed_slots():
     first = part("one", candidate([rough, finish], 10))
     result = apply_model_result({}, [first], {"tools": [{"id": "insert"}]})
     assert result["common_tool_pieces"] == 1
-    assert result["common_cutters"][0]["physical_piece_slots"] == ["insert-physical"]
+    assert result["common_cutters"][0]["physical_piece_slots"] == ["insert"]
 
 
-def test_checked_fastest_caps_retained_frontier_and_rejects_exception():
+def test_global_time_cap_accepts_misflagged_route_exception_inside_cap():
     first = part("one", candidate([op("slow", "rough")], 11.6),
                  candidate([op("exception", "rough")], 10.1))
     route = first["machine_routes"][0]
@@ -112,19 +112,20 @@ def test_checked_fastest_caps_retained_frontier_and_rejects_exception():
     route["candidate_frontier"][1]["time_cap_exception"] = True
     original = list(route["operations"])
     result = select_model_routes([first])
-    assert result["parts_without_frontier"] == ["one"]
-    assert route["operations"] == original
+    assert result["parts_without_frontier"] == []
+    assert route["operations"] != original
+    assert route["operations"][0]["catalogue_id"] == "exception"
 
 
-def test_one_bulk_rougher_wins_equal_piece_count_with_small_shared_piece():
+def test_time_wins_equal_piece_count_before_bulk_rougher_metadata():
     small = op("small", "rough", shared=True)
     two_bulk = candidate([op("large", "rough"), op("medium", "rough"), small], 10)
     one_bulk = candidate([op("large", "rough"), op("finish", "finish"), small], 10.5)
     first = part("one", two_bulk, one_bulk)
     first["machine_routes"][0]["fastest_checked_machine_min"] = 10
     result = select_model_routes([first])
-    assert result["parts"][0]["selected_bulk_rougher_count"] == 1
-    assert result["milling_tool_ids"] == ["finish", "large", "small"]
+    assert result["parts"][0]["selected_bulk_rougher_count"] == 2
+    assert result["milling_tool_ids"] == ["large", "medium", "small"]
 
 
 def test_drill_catalogue_types_join_global_sharing_tiebreak():

@@ -1,5 +1,10 @@
 export type MachineOperation = {
   stage?: 'rough' | 'finish' | 'other' | string;
+  cutting_mode?: 'rough' | 'finish' | string; cutting_data_assumed?: boolean;
+  catalogue_id?: string; allowance_mm?: number | null; allowance_source?: string | null;
+  finish_allowance_source?: string | null;
+  cutting_source?: string | null; remaining_stock_source?: string | null;
+  remaining_stock_before_mm?: number | null; remaining_stock_after_mm?: number | null;
   tool_slots?: string[]; tool_piece_slot?: string; small_shared_piece?: boolean; operation_note?: string;
   required_tool?:boolean;required_reach_mm?:number;
   id: string; sequence: number; type: string; operations?: string[]; title: string;

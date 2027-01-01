@@ -1,4 +1,6 @@
 export type MachineOperation = {
+  stage?: 'rough' | 'finish' | 'other' | string;
+  tool_slots?: string[]; tool_piece_slot?: string; small_shared_piece?: boolean; operation_note?: string;
   required_tool?:boolean;required_reach_mm?:number;
   id: string; sequence: number; type: string; operations?: string[]; title: string;
   machine: 'lathe' | 'mill' | 'engraving'; setup: string; side_up?: number[] | null; regions?: string[];
@@ -9,15 +11,15 @@ export type MachineOperation = {
   cutting_min: number | null; other_min: number | null; total_min: number | null;
 };
 export type MachineTotals = { cutting_min: number; other_min: number; total_min: number; complete: boolean;
-  setup_count: number; tool_count: number; tools: string[];
+  setup_count: number; tool_count: number; tools: string[]; physical_piece_slots?: string[]; rough_tool_count?: number; finish_tool_count?: number;
   setups: Array<{setup: string; cutting_min: number; other_min: number; total_min: number; complete: boolean}> };
 export type MachineRoute = { id: 'lathe'|'mill'|'lathe_mill'; feasible: boolean; fastest?: boolean;
   reason_code: string; reason_count?: number; unknown_tool_count?: number; operations: MachineOperation[]; totals: MachineTotals;
   region_colors?: Record<string,string>; tool_colors?: Record<string,string>; tool_allowance_each_min?: number };
 export const routeIds = ['lathe','mill','lathe_mill'] as const;
-export function chooseMachineRoute(routes: MachineRoute[], remembered: unknown): MachineRoute | undefined {
+export function chooseMachineRoute(routes: MachineRoute[], remembered: unknown, selected?: unknown): MachineRoute | undefined {
   const valid = routes.filter(r => r.feasible && r.totals.complete && Number.isFinite(r.totals.total_min));
-  return valid.find(r => r.id === remembered) ?? valid.reduce<MachineRoute|undefined>((best,r) =>
+  return valid.find(r => r.id === remembered) ?? valid.find(r => r.id === selected) ?? valid.reduce<MachineRoute|undefined>((best,r) =>
     !best || r.totals.total_min < best.totals.total_min ? r : best, undefined);
 }
 export function operationTotals(rows: MachineOperation[]) {

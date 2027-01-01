@@ -15,9 +15,12 @@ export function MachineRouteSelector({routes,active,onChange,t}:{routes:MachineR
   </Stack>;
 }
 const operationLabel=(op:MachineOperation,t:T)=>{
-  const keys:Record<string,string>={engraving:'engraving',turning:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};
+  const keys:Record<string,string>={engraving:'engraving',turning:'turning',turning_rough:'turning',turning_finish:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};
   const types=op.operations??[op.type];
-  return types.map(k=>t(`machining.${keys[k]??'operation'}`)).join(' / ')+(op.thread?` ${op.thread}`:'')+(op.holes&&op.holes>1?` (${op.holes})`:'');
+  const label=types.map(k=>t(`machining.${keys[k]??'operation'}`)).join(' / ')+(op.thread?` ${op.thread}`:'')+(op.holes&&op.holes>1?` (${op.holes})`:'');
+  const stage=t(`machining.${op.stage==='rough'||op.stage==='finish' ? op.stage : 'other'}`);
+  const shared = op.small_shared_piece ? ` - ${t('machining.oneSmallCutterForBoth')}` : '';
+  return (stage ? `${label} (${stage})` : label) + shared;
 };
 export default function MachineRouteTable({route,selected,onSelect,t}:{route:MachineRoute;selected:string|null;onSelect:(id:string)=>void;t:T}) {
   const headings=['routeNo','operation','routeMachine','routeSetupSide','routeTool','routeRpm','routeFeed','routeDepthStep','routeRemovedArea','routeStickout','routeCutting','routeTotal'];

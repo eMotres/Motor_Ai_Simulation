@@ -23,7 +23,8 @@ from typing import Callable
 from .material_groups import has_group
 from .parts import normalize, part_id, propose
 from .catalogue import snapshot as tool_snapshot, digest as tool_digest
-from .storage import atomic_json, read_json
+from .storage import atomic_json, read_json, public_part
+from .model_tools import apply_model_result
 
 LIMIT_SECONDS = 300
 LIMIT_BYTES = 4 * 1024**3
@@ -85,7 +86,7 @@ def file_hash(path: Path) -> str:
 
 def engine_hash() -> str:
     root = Path(__file__).parent
-    files = [root / name for name in ("worker.py", "extract.py", "parts.py", "engine.py", "catalogue.py", "tool_catalogue.json", "tool_selection.py", "thread_tools.py")] + [
+    files = [root / name for name in ("worker.py", "model_tools.py", "extract.py", "parts.py", "engine.py", "catalogue.py", "tool_catalogue.json", "tool_selection.py", "thread_tools.py")] + [
              *sorted((root / "planner").glob("*.py")),
              *sorted((root / "checker").glob("*.py"))]
     h = hashlib.sha256(VERSION.encode())
@@ -422,6 +423,7 @@ def process_model(model: Path, files: Path, out: Path,
                       "engine_sha256": current_engine_sha, "parts": []}
             published_parts = scratch / "published-parts"
             published_parts.mkdir()
+            part_payloads = []
             for component in selected:
                 part_started = time.perf_counter()
                 name = component["name"]
@@ -481,6 +483,7 @@ def process_model(model: Path, files: Path, out: Path,
                                     "fingerprint": fingerprint, "shape_hash": component["shape_hash"],
                                     "local_translation_mm": component["translation_mm"]})
                     atomic_json(part_dir / "part.json", payload)
+                    part_payloads.append(payload)
                     summary["verdict"] = payload.get("verdict", "could not be checked: the checker returned no verdict")
                     summary["issue_count"] = len(payload.get("issues", []))
                 except Exception as exc:
@@ -492,6 +495,10 @@ def process_model(model: Path, files: Path, out: Path,
                 summary["memory_bytes"] = memory_bytes
                 atomic_json(part_dir / "summary.json", summary)
                 result["parts"].append(summary)
+            apply_model_result(result, part_payloads, catalogue)
+            for payload in part_payloads:
+                atomic_json(published_parts / payload["id"] / "part.json", payload)
+                atomic_json(published_parts / payload["id"] / "public.part.json", public_part(payload, False))
             if not selected:
                 result["state"] = "no_parts"
                 result["error"] = "No machined components are selected"

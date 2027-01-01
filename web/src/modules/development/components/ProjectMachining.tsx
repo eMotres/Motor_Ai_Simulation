@@ -10,7 +10,7 @@ import { developmentApi } from '../api';
 import { readView, writeView } from '../../../lib/viewMemory';
 import { openingCadModel } from '../../../components/model3d/cadViewState';
 import { machiningText } from '../machiningText';
-import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
+import { completedVersion, estimateForDisplay, groupMachiningIssues, machiningReasonKey, newestFinishedModel, nominal, notCheckedGroups, operationForRegion, regionNames, routeToolBreakdown, sceneLegendItems, smallCutterLines, verdictInfo, type Interval, type MachiningIssue, type IssueGroup, type SceneColour } from '../machiningLogic';
 
 export interface MachiningPartSummary {
   id: string; name: string; machined: boolean; material?: string; material_given?: boolean; material_known?: boolean; material_assumed?: string; verdict?: string; issue_count?: number; state?: string; error?: string;
@@ -18,16 +18,18 @@ export interface MachiningPartSummary {
 export interface MachiningModel {
   model_id: string; title: string; version: number; state: string; parts: MachiningPartSummary[];
   display_version?: number; last_finished_version?: number; result_sha256?: string; error?: string; reason?: string;
+  common_cutters?: Array<{ id?: string; tool: string; pieces?: number; stages?: string[]; parts?: string[] }>;
 }
 export interface MachiningPartRecord {
   machine_routes?: MachineRoute[];
+  selected_machine_route?: string;
   setup_notes?: Array<{reason:string;direction?:number[]}>;
   resolution?: { reach_grid_mm: number };
   tool_notes?: Array<{code:string;diameter_mm:number;face:number;tip_extension_mm?:number;failures?:Array<{reason:string;tool:string;setup:string;needed_mm?:number;available_mm?:number;nut_diameter_mm?:number;shank_mm?:number;face?:number;point_angle_deg?:number;tip_extension_mm?:number}>}>;
   id?: string; name?: string; verdict?: string;
   small_cutter_explanations?: import('../machiningLogic').SmallCutterExplanation[];
   selected_stock_variant?: string; stock?: { axis?: number[] };
-  estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
+  estimate?: { minutes?: Interval | null; estimated_operations_minutes?: Interval | null; estimated_operations_cost?: Interval | null; without_teeth?: boolean; route_complete?: boolean; setup_count?: number; tool_count?: number; rough_tool_count?: number; finish_tool_count?: number; owner_cost?: { total?: Interval | null; currency?: string } };
   route?: Array<{ id: string; title: string; type?: string; setup?: string; side_up?: number[] | null; depth_mm?:number|null; tool?: string; included?: boolean; required?: boolean; time_source?: string; basis?:{holes?:number; width_mm?:number; depth_mm?:number; needed_stickout_mm?:number; collet_size?:string; needs_slim_nut?:boolean;tool_to_be_chosen?:boolean}; regions?: string[]; minutes?: Interval | null }>;
   regions?: Array<{ id: string; mesh_node?: string; route_operations?: string[] }>;
   issues?: MachiningIssue[];
@@ -128,8 +130,13 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const routeMemory = `machining.route.${projectId}.${model?.model_id}.${summary?.id}`;
   const [routePick, setRoutePick] = useState<{key:string;id:string|null}>({key:'',id:null});
   const rememberedRoute = routePick.key === routeMemory ? routePick.id : readView(routeMemory,v=>typeof v==='string'?v:null);
-  const activeRoute = chooseMachineRoute(visibleRecord?.machine_routes ?? [], rememberedRoute);
+  const activeRoute = chooseMachineRoute(visibleRecord?.machine_routes ?? [], rememberedRoute, visibleRecord?.selected_machine_route);
   const displayedRoute = activeRoute ?? visibleRecord?.machine_routes?.find(r=>r.id==='mill');
+  const displayedToolBreakdown = displayedRoute ? routeToolBreakdown(displayedRoute) : null;
+  const roughPieceSlots = new Set(displayedRoute?.operations.flatMap(op =>
+    op.stage === 'rough' ? op.tool_slots ?? (op.tool_piece_slot ? [op.tool_piece_slot] : []) : []) ?? []);
+  const sharedPieceCount = displayedRoute ? new Set(displayedRoute.operations.flatMap(op =>
+    op.stage === 'finish' ? (op.tool_slots ?? (op.tool_piece_slot ? [op.tool_piece_slot] : [])).filter(slot => roughPieceSlots.has(slot)) : [])).size : 0;
   const activeOperations = displayedRoute?.operations ?? visibleRecord?.route ?? [];
   const pickRoute = (id:string) => {setRoutePick({key:routeMemory,id});writeView(routeMemory,id);setSelectedOp(null);setSelectedIssue(null);};
   const routeScene = useMemo(() => {
@@ -297,9 +304,15 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
         </Stack>
         {smallCutterLines(visibleRecord.small_cutter_explanations ?? [], t).map((line, index) => <Typography key={index}>{line}</Typography>)}
         <Stack direction="row" gap={2} flexWrap="wrap" sx={{ my: 1 }}>
-          <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:displayedRoute.unknown_tool_count?`${displayedRoute.totals.tool_count}+?`:displayedRoute.totals.tool_count}) : t('machining.noResult')}</Typography>
+          <Typography>{displayedRoute ? t(activeRoute ? 'machining.machineHeadline' : 'machining.machineSubtotalHeadline',{minutes:Number(displayedRoute.totals.total_min.toFixed(1)),setups:displayedRoute.totals.setup_count,tools:`${displayedRoute.totals.tool_count}${displayedRoute.unknown_tool_count ? '+?' : ''}${displayedToolBreakdown?.rough !== undefined && displayedToolBreakdown.finish !== undefined ? ` (${t('machining.rough')}: ${Math.max(0, displayedToolBreakdown.rough - sharedPieceCount)}, ${t('machining.finish')}: ${Math.max(0, displayedToolBreakdown.finish - sharedPieceCount)}${sharedPieceCount ? `, ${t('machining.shared')}: ${sharedPieceCount}` : ''})` : ''}`}) : t('machining.noResult')}</Typography>
           {displayedEstimate.cost && <Typography>{t('machining.cost')}: {nominal(displayedEstimate.cost)} {visibleRecord.estimate?.owner_cost?.currency ?? 'EUR'} ({t('machining.costAllWork')})</Typography>}
         </Stack>
+        {!!model?.common_cutters?.length && <Box sx={{ mt: 1 }}>
+          <Typography sx={{ fontWeight: 700 }}>{t('machining.commonCutters')}</Typography>
+          {model.common_cutters.map((cutter, index) => <Typography key={cutter.id ?? `${cutter.tool}:${index}`}>
+            {cutter.tool} ({t('machining.pieces')}: {cutter.pieces ?? 1}{cutter.stages?.length ? `; ${cutter.stages.map(stage => t(`machining.${stage === 'rough' || stage === 'finish' ? stage : 'other'}`)).join(', ')}` : ''}){cutter.parts?.length ? ` — ${cutter.parts.map(id => model.parts.find(part => part.id === id)?.name ?? id).join(', ')}` : ''}
+          </Typography>)}
+        </Box>}
         <Box sx={{ height: { xs: 330, sm: 430 }, border: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)' }}>
           <ModelCanvas ref={viewer} sourceKey={`${projectId}:${model?.model_id}:${shownVersion}:${summary?.id}`}
             objectScene={routeScene} tools={{ hidden: new Set<string>(), explode: 0, section: { on: false, axis: 'x', position: 0 }, measure: false }} fullAccess highlight={highlight} onSelect={onSceneSelect}

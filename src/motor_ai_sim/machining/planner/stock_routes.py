@@ -592,7 +592,73 @@ def make_route(data,check,model,tri,rates):
             estimate['estimated_operations_scope']='Includes only non-tooth finished surfaces and listed handling; bulk stock separation allocated with gear cutting is unestimated.'
         estimate['indexing_assumption']='Setups count spindle orientations/chuckings. Radial orientations share one assumed index fixture: 3 min initial clamp plus 0.4 min each angle. Fixtures unverified.'
         estimate['operation_hotspots']=[{'operation':o['id'],'region':o['title'],'setup':o['setup'] or 'bench','cutter':o['tool'] or 'handling','minutes':o['minutes'],'small_cutter':False} for o in sorted((o for o in ops if o['included']),key=lambda o:(o.get('minutes') or {}).get('nominal',0),reverse=True)]
-        variant={'id':stock['id'],'stock':stock,'estimate':estimate,'route':ops,'selected':False};variants.append(variant);allroutes[stock['id']]=ops
+        staged=[]
+        for op in ops:
+            kind=op['type'];basis=op.get('basis') or {}
+            if op.get('included') and kind in ('turning','milling') and op.get('minutes') and basis.get('cutting_min'):
+                cut=float(basis['cutting_min'])
+                if kind=='turning':
+                    allowance=rates['turning']['radial_stock_left_mm']
+                    area=float(basis.get('finish_area_mm2') or 0)
+                    total_volume=sum(float(basis.get(k) or 0) for k in ('outside_volume_mm3','bore_volume_mm3'))
+                    finish_volume=min(total_volume,area*allowance)
+                    area_cut=min(cut,area/rates['turning']['finish_area_mm2_min'])
+                    finish_cut=area_cut+(cut-area_cut)*finish_volume/max(total_volume,1e-12)
+                else:
+                    allowance=rates['roughing']['rest_skin_mm']
+                    area=float(basis.get('finished_area_mm2') or 0)
+                    total_volume=float(basis.get('allocated_removed_volume_mm3') or 0)
+                    finish_volume=min(total_volume,area*allowance)
+                    finish_cut=float(basis.get('finish_min') or 0)+float(basis.get('rough_min') or 0)*finish_volume/max(total_volume,1e-12)
+                finish_cut=min(cut,finish_cut)
+                if kind=='turning' and area<=0 and total_volume>0:
+                    op['stage']='rough';op['tool_piece']='rough'
+                    staged.append(op);continue
+                if kind=='turning' and finish_cut>=cut and area>0:
+                    op['stage']='finish';op['tool_piece']='finish'
+                    op['allowance_mm']=allowance
+                    op['allowance_source']='active material rates (turning.radial_stock_left_mm); default_rates.json assumption'
+                    staged.append(op);continue
+                if 0<finish_cut<cut:
+                    rough=copy.deepcopy(op);finish=copy.deepcopy(op)
+                    rough['id']+='R';finish['id']+='F'
+                    rough['stage']='rough';finish['stage']='finish'
+                    rough['tool_piece']='rough';finish['tool_piece']='finish'
+                    rough['type']='roughing' if kind=='milling' else 'turning_rough'
+                    finish['type']='milling' if kind=='milling' else 'turning_finish'
+                    rough['basis']=dict(basis,cutting_min=cut-finish_cut,finish_area_mm2=0,
+                        finished_area_mm2=0,finish_min=0,rough_min=cut-finish_cut,
+                        allocated_removed_volume_mm3=max(0,total_volume-finish_volume))
+                    finish['basis']=dict(basis,cutting_min=finish_cut,rough_min=0,
+                        allocated_removed_volume_mm3=finish_volume)
+                    if kind=='turning':
+                        fraction_volume=finish_volume/max(total_volume,1e-12)
+                        for key in ('outside_volume_mm3','bore_volume_mm3'):
+                            rough['basis'][key]=float(basis.get(key) or 0)*(1-fraction_volume)
+                            finish['basis'][key]=float(basis.get(key) or 0)*fraction_volume
+                    fraction=finish_cut/cut
+                    for field in ('minutes','conditional_minutes'):
+                        if op.get(field):
+                            rough[field]={key:value*(1-fraction) for key,value in op[field].items()}
+                            finish[field]={key:value*fraction for key,value in op[field].items()}
+                    finish['allowance_mm']=allowance
+                    finish['allowance_source']=('active material rates (turning.radial_stock_left_mm); default_rates.json assumption' if kind=='turning' else 'active material rates (roughing.rest_skin_mm); default_rates.json assumption')
+                    staged.extend((rough,finish));continue
+            op['stage']=op.get('stage') or ('rough' if kind=='roughing' else ('finish' if kind=='milling' else 'other'))
+            if op['stage'] in ('rough','finish'):op['tool_piece']=op['stage']
+            if op['stage']=='finish':
+                op['allowance_mm']=rates['roughing']['rest_skin_mm']
+                op['allowance_source']='active material rates (roughing.rest_skin_mm); default_rates.json assumption'
+            staged.append(op)
+        for sequence,op in enumerate(staged,1):op['sequence']=sequence
+        estimate['operation_count']=sum(o['included'] for o in staged)
+        estimate['route_row_count']=len(staged)
+        estimate['operation_hotspots']=[{'operation':o['id'],'region':o['title'],
+            'setup':o['setup'] or 'bench','cutter':o['tool'] or 'handling',
+            'minutes':o['minutes'],'small_cutter':False}
+            for o in sorted((o for o in staged if o['included']),
+                            key=lambda o:(o.get('minutes') or {}).get('nominal',0),reverse=True)]
+        variant={'id':stock['id'],'stock':stock,'estimate':estimate,'route':staged,'selected':False};variants.append(variant);allroutes[stock['id']]=staged
     # A predominantly coaxial part belongs on a lathe first. Cost comparison
     # alone can otherwise choose box milling for short shafts and carriers.
     predominantly_round=(check.get('turning',{}).get('coaxial_surface_fraction',0)>=.6 or bool(groove_faces))

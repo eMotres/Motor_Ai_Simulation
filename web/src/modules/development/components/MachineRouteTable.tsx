@@ -1,3 +1,4 @@
+import { OPERATION_KEYS } from '../operationKeys';
 import { Fragment } from 'react';
 import { Box, Link, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import { operationTotals, setupSide, type MachineRoute, type MachineOperation } from '../machineRoutes';
@@ -16,7 +17,7 @@ export function MachineRouteSelector({routes,active,onChange,t}:{routes:MachineR
   </Stack>;
 }
 const operationLabel=(op:MachineOperation,t:T)=>{
-  const keys:Record<string,string>={engraving:'engraving',turning:'turning',turning_rough:'turning',turning_finish:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};
+  const keys=OPERATION_KEYS;
   const types=op.operations??[op.type];
   const label=types.map(k=>t(`machining.${keys[k]??'operation'}`)).join(' / ')+(op.thread?` ${op.thread}`:'')+(op.holes&&op.holes>1?` (${op.holes})`:'');
   const stage=t(`machining.${op.stage==='rough'||op.stage==='finish' ? op.stage : 'other'}`);

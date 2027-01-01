@@ -1,0 +1,2 @@
+/** Text key of every kind of operation, the same in the table and in the animation. */
+export const OPERATION_KEYS:Readonly<Record<string,string>>={engraving:'engraving',turning:'turning',turning_rough:'turning',turning_finish:'turning',roughing:'roughMilling',milling:'finishMilling',drilling:'drill',threading:'tap',countersink:'countersinkOperation',reaming:'routeReaming',boring:'routeBoring',od_grooving:'groovingOperation',id_grooving:'internalGroovingOperation',thread_turning:'threadProcessOperation'};

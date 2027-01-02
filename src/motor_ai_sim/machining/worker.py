@@ -26,7 +26,7 @@ from .catalogue import snapshot as tool_snapshot, digest as tool_digest
 from .storage import atomic_json, read_json, public_part
 from .model_tools import apply_model_result
 
-LIMIT_SECONDS = 300
+LIMIT_SECONDS = 900
 LIMIT_BYTES = 4 * 1024**3
 MAX_STEP_BYTES = 2 * 1024**3
 VERSION = "machining-worker-4"

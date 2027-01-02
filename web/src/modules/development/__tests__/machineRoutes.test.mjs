@@ -34,7 +34,11 @@ test('route controls are remembered per part and new labels have a Chinese mirro
  const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
  const page=read('../components/ProjectMachining.tsx');
  assert.match(page,/machining\.route\.\$\{projectId\}\.\$\{model\?\.model_id\}\.\$\{summary\?\.id\}/);
- assert.match(page,/writeView\(routeMemory,id\)/);
+ assert.match(page,/writeView\(routeMemory,routeTag\+id\)/);
+    // A pick made on an older result must not hide the replay of a new one.
+    assert.match(page,/routeTag = `\$\{\(model\?\.result_sha256/);
+    assert.match(page,/v\.startsWith\(routeTag\)/);
+    assert.match(page,/data-testid="machining-show-replay-route"/);
  assert.match(page,/objectScene=\{routeScene\}/);
  const table=read('../components/MachineRouteTable.tsx');
  assert.match(table,/disabled=\{!route\.feasible\}/);

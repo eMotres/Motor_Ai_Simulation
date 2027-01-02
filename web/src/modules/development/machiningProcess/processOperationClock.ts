@@ -63,13 +63,20 @@ async function producerClock(op:ClockOperation):Promise<OperationClock> {
 }
 
 function storedClock(op:ClockOperation):OperationClock|undefined {
-  if(op.removed_cells===0)return makeClock(op,[],op.path[0],true);
+  if(op.removed_cells===0&&op.overhead_minutes===undefined)return makeClock(op,[],op.path[0],true);
   const feed=operationFeed(op);if(!feed||op.path.length<2)return undefined;
   const segments:ClockSegment[]=[];
   for(let i=1;i<op.path.length;i++){
     const a=op.path[i-1],b=op.path[i],rapid=b.kind==='rapid'||b.kind==='retract';
     const stamp=(p:PathPoint,j:number)=>{const lo=op.time_start_tick??0,hi=op.time_end_tick??1,raw=p.time_tick??p.tick??lerp(lo,hi,j/Math.max(1,op.path.length-1));return op.kind?.startsWith('turning')&&hi>lo?lo+timedFraction(op,(raw-lo)/(hi-lo))*(hi-lo):raw;};
     append(segments,a,b,feed,rapid,stamp(a,i-1),stamp(b,i),i-1,i);
+  }
+  // New producer-timed turning rows carry fixed allowances once, after motion.
+  // Absent overhead keeps legacy stored files on their original distance clock.
+  const overhead=Math.max(0,op.overhead_minutes??0)*60;
+  if(overhead>0){
+    const last=op.path.at(-1)!,start=segments.at(-1)?.end??0,tick=(op.time_end_tick??1)-1,rank=op.path.length-1;
+    segments.push({a:last,b:last,start,end:start+overhead,tick0:tick,tick1:tick,rank0:rank,rank1:rank,rapid:true});
   }
   return makeClock(op,segments,op.path[0]);
 }

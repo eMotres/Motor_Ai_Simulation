@@ -418,23 +418,11 @@ def add_machine_routes(data,check,model,witnesses,source,rates,*,triangles=None,
         row['finished_area_mm2']=basis.get('finished_area_mm2',basis.get('finish_area_mm2'))
         if row['type'] in ('turning','turning_rough','turning_finish'):
             row['removed_mm3']=sum(basis.get(f,0) for f in ('outside_volume_mm3','bore_volume_mm3'))
-            turning=rates['turning'];diameter=max(float((stock or {}).get('diameter_mm') or 1.),1.)
+            from .turning_feed import turning_feed
             finish=row.get('stage')=='finish' or row['type']=='turning_finish'
-            vc=float(turning['finish_vc_m_min'])*(1. if finish else .75)
-            rpm=min(float(turning['rpm_cap']),float(machine.get('rpm_max',turning['rpm_cap'])),1000*vc/(np.pi*diameter))
-            ap=float(turning['radial_stock_left_mm']) if finish else 1.5
-            effective_vc=rpm*np.pi*diameter/1000.
-            target_mrr=float(row['removed_mm3'] or 0.)/max(float(cut or 0.),1e-12)
-            feed_rev=(float(turning['finish_feed_mm_rev']) if finish else
-                      target_mrr/max(1000*effective_vc*ap,1e-12))
-            row.update(rpm=rpm,feed_mm_min=rpm*feed_rev,feed_mm_rev=feed_rev,ap_mm=ap,
-                       ae_mm=ap,cutting_mode='finish' if finish else 'rough',
-                       cutting_source='default_rates.json turning process assumption',cutting_data_assumed=True,
-                       cutting_time_source=('stock route finish area and thin allowance estimate; reported feed is material-rate assumption'
-                           if finish else 'stock route allocated rough volume/time; feed reconciled to effective capped surface speed'),
-                       effective_vc_m_min=effective_vc,estimated_mrr_mm3_min=target_mrr,
-                       remaining_stock_before_mm=ap,remaining_stock_after_mm=0. if finish else float(turning['radial_stock_left_mm']),
-                       remaining_stock_source='assumed process pass depth and material-rate radial finish allowance; not measured remaining wall')
+            internal=bool(op.get('internal') or op.get('bore') or tool.get('kind')=='boring_bar')
+            row.update(turning_feed(rates, machine, (stock or {}).get('diameter_mm') or 1.,
+                                    finish=finish, internal=internal))
             if not row.get('tool'):
                 row['tool_slots']=['unselected:'+kind for key,kind in [('outside_volume_mm3','external turning'),('bore_volume_mm3','boring')] if basis.get(key,0)>0] or ['unselected:external turning']
         return row

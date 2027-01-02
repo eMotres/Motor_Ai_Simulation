@@ -1075,14 +1075,15 @@ const ProjectCadModels: React.FC<{ projectId: string; first: CadModelList; langu
     } catch (e) { if (seq === sequence.current) setSwitchError(text(e)); }
     finally { switchingRef.current = false; if (seq === sequence.current) setSwitching(false); }
   };
-  const navigation = staff && (parts.length > 0 || target) && <Box data-testid="cad-part-nav" sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
-    <Button size="small" sx={btn} variant={!target ? 'contained' : 'text'} aria-current={!target ? 'page' : undefined} disabled={switching} onClick={() => void navigate(null)} data-testid="cad-part-assembly">{t('cad.assembly.back')}</Button>
-    {parts.map((part, index) => <Button key={`${part.project_id}:${part.model_id}:${index}`} size="small" sx={btn}
-      variant={target?.projectId === part.project_id && target.modelId === part.model_id && target.instance === index ? 'contained' : 'text'}
-      aria-current={target?.projectId === part.project_id && target.modelId === part.model_id && target.instance === index ? 'page' : undefined}
-      disabled={switching}
-      onClick={() => void navigate(part, index)} data-testid={`cad-part-${part.model_id}-${index}`}>{assemblyPartLabel(part, t('cad.assembly.part'))}</Button>)}
-  </Box>;
+  // One list instead of a button for every part: beside the chat the row had to be scrolled (owner 2 January 2027).
+  const chosen = target ? parts.findIndex((part, index) => target.projectId === part.project_id && target.modelId === part.model_id && target.instance === index) : -1;
+  const navigation = staff && (parts.length > 0 || target) && <Select size="small" data-testid="cad-part-nav" value={chosen < 0 ? (target ? '' : 'assembly') : String(chosen)} displayEmpty disabled={switching}
+    onChange={(e) => { const value = String(e.target.value); if (value === 'assembly') void navigate(null); else void navigate(parts[Number(value)], Number(value)); }}
+    renderValue={(value) => value === 'assembly' ? t('cad.assembly.back') : parts[Number(value)] && value !== '' ? assemblyPartLabel(parts[Number(value)], t('cad.assembly.part')) : t('cad.assembly.part')}
+    inputProps={{ 'aria-label': t('cad.assembly.part') }} sx={{ minWidth: 110, maxWidth: 240, flexShrink: 1 }}>
+    <MenuItem value="assembly" sx={{ fontSize: 13 }} data-testid="cad-part-assembly">{t('cad.assembly.back')}</MenuItem>
+    {parts.map((part, index) => <MenuItem key={`${part.project_id}:${part.model_id}:${index}`} value={String(index)} sx={{ fontSize: 13 }} data-testid={`cad-part-${part.model_id}-${index}`}>{assemblyPartLabel(part, t('cad.assembly.part'))}</MenuItem>)}
+  </Select>;
   return <>
     {switchError && <Alert severity="error" onClose={() => setSwitchError('')} sx={{ fontSize: 12.5 }}>{switchError}</Alert>}
     <ProjectCadModelsInner key={target ? `${target.projectId}:${target.modelId}:${target.instance}` : `root:${projectId}`} projectId={target?.projectId ?? projectId}

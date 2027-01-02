@@ -156,13 +156,15 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
   const processMemoryKey=`${projectId}:${model?.model_id}:${finishedVersion}:${summary?.id}:${model?.result_sha256??''}`;
   const routeMemory = `machining.route.${projectId}.${model?.model_id}.${summary?.id}`;
   const [routePick, setRoutePick] = useState<{key:string;id:string|null}>({key:'',id:null});
-  const rememberedRoute = routePick.key === routeMemory ? routePick.id : readView(routeMemory,v=>typeof v==='string'?v:null);
+  // A picked route belongs to one result: a new calculation starts with its own fastest route and replay.
+  const routeTag = `${(model?.result_sha256 ?? '').slice(0,12)}:`;
+  const rememberedRoute = routePick.key === routeMemory+routeTag ? routePick.id : readView(routeMemory,v=>typeof v==='string'&&v.startsWith(routeTag)?v.slice(routeTag.length):null);
   const activeRoute = chooseMachineRoute(visibleRecord?.machine_routes ?? [], rememberedRoute, visibleRecord?.selected_machine_route);
   const displayedRoute = activeRoute ?? visibleRecord?.machine_routes?.find(r=>r.id==='mill');
   const processMatchesRoute=!visibleRecord?.process?.route_id||visibleRecord.process.route_id===displayedRoute?.id;
   const physicalPieceCount = Math.max(0, (displayedRoute?.totals.physical_piece_slots?.length ?? displayedRoute?.totals.tool_count ?? 0) - (displayedRoute?.unknown_tool_count ?? 0));
   const activeOperations = displayedRoute?.operations ?? visibleRecord?.route ?? [];
-  const pickRoute = (id:string) => {setRoutePick({key:routeMemory,id});writeView(routeMemory,id);setSelectedOp(null);setSelectedIssue(null);};
+  const pickRoute = (id:string) => {setRoutePick({key:routeMemory+routeTag,id});writeView(routeMemory,routeTag+id);setSelectedOp(null);setSelectedIssue(null);};
   const routeScene = useMemo(() => {
     if (!scene || !displayedRoute?.region_colors) return scene;
     const root=scene.root.clone(true);
@@ -319,7 +321,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
       {editable && <Button size="small" onClick={() => void check()} disabled={!model || busy} sx={{ mt: 1 }}>{t('machining.check')}</Button>}
     </Paper>
     <Box sx={{ flex: 1, minWidth: 0 }}>
-      {visibleRecord?.tool_notes?.map(note => <Box key={`${note.face}-${note.code}`} component="details" sx={{my:1}}><Box component="summary">{t(note.code === 'flat_bottom' ? 'machining.toolFlatBottom' : note.code === 'no_drill' ? 'machining.toolNoDrill' : 'machining.toolDrillAccess',{diameter:note.diameter_mm,tip:note.tip_extension_mm?.toFixed(2)})}</Box>{note.failures?.map((failure,index)=><Box key={index}>{failure.tool}, {failure.setup}: {t(`machining.drillFailure_${failure.reason}`,{needed:failure.needed_mm,available:failure.available_mm,nut:failure.nut_diameter_mm,shank:failure.shank_mm,face:failure.face,angle:failure.point_angle_deg,tip:failure.tip_extension_mm})}</Box>)}</Box>)}
+      {visibleRecord?.tool_notes?.map(note => <Box key={`${note.face}-${note.code}`} component="details" sx={{my:1}}><Box component="summary">{t(note.code === 'flat_bottom' ? 'machining.toolFlatBottom' : note.code === 'no_drill' ? 'machining.toolNoDrill' : 'machining.toolDrillAccess',{diameter:Number(note.diameter_mm.toFixed(2)),tip:note.tip_extension_mm?.toFixed(2)})}</Box>{note.failures?.map((failure,index)=><Box key={index}>{failure.tool}, {failure.setup}: {t(`machining.drillFailure_${failure.reason}`,{needed:failure.needed_mm,available:failure.available_mm,nut:failure.nut_diameter_mm,shank:failure.shank_mm,face:failure.face,angle:failure.point_angle_deg,tip:failure.tip_extension_mm})}</Box>)}</Box>)}
       {!!visibleRecord?.setup_notes?.length && <Box component="details"><Box component="summary">{t('machining.setupsNotTested',{count:visibleRecord.setup_notes.length})}</Box>{visibleRecord.setup_notes.map((note,index)=><Box key={index}>{t('machining.setupDirection',{direction:note.direction?.map(v=>Number(v.toFixed(3))).join(', ')??'—'})}</Box>)}</Box>}
       {visibleRecord?.resolution && <Typography sx={{ fontSize: 12 }}>{t('machining.gridResolution', {pitch: visibleRecord.resolution.reach_grid_mm})}</Typography>}
       {error && <Alert severity="error" onClose={() => setError('')}>{t('machining.unknownReason')}</Alert>}
@@ -361,7 +363,7 @@ export default function ProjectMachining({ projectId, t: translate = (x) => x, l
             </Box>
             <Box sx={{ position:'absolute', inset:0, visibility:tab==='process'?'visible':'hidden' }}>
               {tab==='process'&&!visibleRecord.process?.available&&<Typography sx={{p:2}}>{t('machining.processUnavailable')}</Typography>}
-              {tab==='process'&&!!visibleRecord.process?.available&&!processMatchesRoute&&<Typography sx={{p:2}}>{t('machining.processRouteMismatch',{route:visibleRecord.process.route_id??''})}</Typography>}
+              {tab==='process'&&!!visibleRecord.process?.available&&!processMatchesRoute&&<Box sx={{p:2}}><Typography sx={{mb:1}}>{t('machining.processRouteMismatch')}</Typography><Button size="small" variant="contained" data-testid="machining-show-replay-route" onClick={()=>pickRoute(visibleRecord.process!.route_id!)}>{t('machining.processShowReplayRoute')}</Button></Box>}
               {tab==='process'&&processLoading&&<Stack direction="row" gap={1} alignItems="center" sx={{p:2}}><CircularProgress size={18} /><Typography>{t('machining.processLoading')}</Typography></Stack>}
               {tab==='process'&&processError&&<Alert severity="error" action={<Button onClick={()=>void showProcess()}>{t('machining.showProcess')}</Button>}>{processError}</Alert>}
               {processData&&processMatchesRoute&&<Suspense fallback={<CircularProgress size={18} aria-label={t('machining.processLoading')} />}><MachiningProcessViewer data={processData} memoryKey={processMemoryKey} t={t} active={tab==='process'} /></Suspense>}

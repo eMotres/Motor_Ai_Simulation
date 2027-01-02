@@ -11,7 +11,10 @@ export function desktopAddress(modelId: string): string | null {
  *  frame itself and through the top window (tried with its own header, 1 January 2027).  A window of its own asks; Chrome closes it again. */
 export const desktopTarget = (framed: boolean): '_blank' | '_top' => (framed ? '_blank' : '_top');
 
-/** Only the Windows computer has the helper; a model that is put together from other models is not one file, so it stays on the page. */
-export function offersDesktop(o: { canEdit: boolean; modelId: string | undefined; parts: number; whole: boolean; userAgent: string }): boolean {
-  return o.canEdit && !!o.modelId && desktopAddress(o.modelId) !== null && o.parts === 0 && !o.whole && /Windows NT/.test(o.userAgent);
+/** Only the Windows computer has the helper.  An assembly opens too (owner 2 January 2027): its file holds its own parts, the linked models stay
+ *  linked on the server when it is saved, and `desktopTip` says that they are edited in their own models. */
+export function offersDesktop(o: { canEdit: boolean; modelId: string | undefined; userAgent: string }): boolean {
+  return o.canEdit && !!o.modelId && desktopAddress(o.modelId) !== null && /Windows NT/.test(o.userAgent);
 }
+
+export const desktopTip = (parts: number): 'cad.desktopTip' | 'cad.desktopTipParts' => (parts > 0 ? 'cad.desktopTipParts' : 'cad.desktopTip');

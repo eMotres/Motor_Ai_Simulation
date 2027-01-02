@@ -154,6 +154,13 @@ def _without_formats(design: Dict[str, Any]) -> Dict[str, Any]:
     return {**design, "format": "", **({"drawings": [{**s, "format": ""} if isinstance(s, dict) else s for s in sheets]} if isinstance(sheets, list) else {})}
 
 
+def _without_drawn_thread(step: Any) -> Any:
+    """A thread that is only drawn on the surface: the program leaves ``modeled: false`` away when it writes the file (M1 v0013, 2 January 2027)."""
+    if isinstance(step, dict) and step.get("type") == "thread" and step.get("modeled") is False:
+        return {k: v for k, v in step.items() if k != "modeled"}
+    return step
+
+
 def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     """Is the design inside the packed file the stored one?  Some things may differ: the name, which the program takes from the file,
     the place of imported solids, components, meshes and drawing sheets, which stand beside the design and not inside it, and the last
@@ -186,6 +193,8 @@ def _same_design(stored: Dict[str, Any], packed: str) -> bool:
     for mine, theirs in zip(stored.get("features") or (), inside.get("features") or ()):
         if isinstance(mine, dict) and isinstance(theirs, dict) and "param_names" not in mine and not taken & set(theirs.get("param_names") or ()):
             theirs.pop("param_names", None)        # the program gives a step without names of its own the next free ones
+    stored = {**stored, "features": [_without_drawn_thread(step) for step in stored.get("features") or ()]}
+    inside["features"] = [_without_drawn_thread(step) for step in inside.get("features") or ()]
     mine, theirs = _formats(stored), _formats(inside)
     if len(mine) != len(theirs) or any(a != b if a[0] != b[0] else b[1] < a[1] for a, b in zip(mine, theirs)):
         return False                           # another kind of file, or one of an older program

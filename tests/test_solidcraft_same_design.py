@@ -100,3 +100,11 @@ def test_the_sheets_may_have_a_newer_format_and_nothing_else(tmp_path):
     assert _same_design(old, packed(tmp_path / "b.sc", sheet(views=[2]))) is False
     assert _same_design(old, packed(tmp_path / "c.sc", sheet(format="solidcraft-drawing/35"))) is False
     assert _same_design(old, packed(tmp_path / "d.sc", sheet(format="other/38"))) is False
+
+
+def test_a_thread_drawn_on_the_surface_may_lose_its_mark_but_a_cut_one_may_not(tmp_path):
+    def thread(**more):
+        return {"id": "t", "type": "thread", "designation": "M5", **more}
+    path = packed(tmp_path / "a.sc", lambda doc, blobs: doc["features"].append(thread()))
+    assert _same_design({**STORED, "features": [*STORED["features"], thread(modeled=False)]}, path) is True
+    assert _same_design({**STORED, "features": [*STORED["features"], thread(modeled=True)]}, path) is False

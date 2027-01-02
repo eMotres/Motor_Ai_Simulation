@@ -37,7 +37,7 @@ def retime_frontiers(part, evaluate, rates, *, progress=None, reference_cache=No
     # lathe+mill cannot lose its slot to extra mill variants.
     routes.sort(key=lambda r:ranked[r['id']][0][1]['totals']['total_min'])
     seen=set()
-    deadline=time.perf_counter()+180.
+    deadline=time.perf_counter()+500.
 
     def measure(route, index, candidate, phase):
         item=copy.deepcopy(candidate)

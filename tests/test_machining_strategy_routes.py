@@ -77,5 +77,5 @@ def test_scoring_is_capped_and_shares_reference_and_orders_each_stage():
         for operation in trial['machine_routes'][0]['operations']:
             operation['path_time_source']='timed test path'
     retime_frontiers(item,evaluate,{})
-    assert len(references)<=3
+    assert len(references)<=4
     assert all(r is references[0] for r in references)

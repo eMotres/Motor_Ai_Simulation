@@ -73,7 +73,7 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     try:
         from .process import build_process, write_process
         from .process.artifact import describe_artifact
-        if any(route.get('feasible') and any(op.get('type') in ('roughing','milling')
+        if any(route.get('feasible') and any(op.get('type') in ('roughing','milling') or str(op.get('type','')).startswith('turning')
                for op in route.get('operations',[])) for route in part.get('machine_routes',[])):
             from .planner.path_routes import retime_frontiers
             reference={}

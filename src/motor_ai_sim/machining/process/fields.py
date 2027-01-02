@@ -808,23 +808,8 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                 op['path'] = path
                 op['turning_profile'] = {key: value for key, value in turning.items() if key != 'path'}
                 op['turning_profile']['radial_allowance_mm'] = turn_allowance
-                feed = op.get('feed_mm_min') or source.get('feed_mm_min') or (source.get('basis') or {}).get('feed_mm_min')
-                if feed and float(feed) > 0 and path:
-                    feed_length = 0.
-                    previous = None
-                    for point in path:
-                        if point.get('kind') == 'cut':
-                            if previous is not None and previous.get('kind') == 'cut' and previous.get('pass_index') == point.get('pass_index'):
-                                feed_length += float(np.linalg.norm(np.asarray([point[k]-previous[k] for k in ('x', 'y', 'z')])))
-                        previous = point
-                    estimated = feed_length / float(feed)
-                    op['turning_feed_path_mm'] = feed_length
-                    op['turning_feed_time_min'] = estimated
-                    planned = op.get('cutting_minutes')
-                    if planned and abs(estimated-float(planned)) > max(.05, .2*float(planned)):
-                        op['turning_time_mismatch'] = {
-                            'planned_cutting_min': float(planned), 'path_feed_min': estimated,
-                            'reason': 'Pass feed distance at selected feed differs from planner cutting time.'}
+                from .turning_time import apply_turning_time
+                apply_turning_time(source, op)
                 op['volumetric_removal_supported'] = False
                 op['unsupported_reason'] = turning.get('missing_reason') or (
                     'Turning profile is displayed, but insert-swept stock removal is unverified.')
@@ -1057,7 +1042,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             op['strategy_path'] = chosen['encoded']
             op.pop('full_path_spec', None)
             op['path_timing'] = {k: v for k, v in chosen['timing'].items() if k != 'records'}
-            op['path_audit'] = audit
+            op['path_audit'] = dict(audit, straight_rows_share=chosen['straight_rows_share'], cut_pattern_length_mm=chosen['cut_pattern_length_mm'])
             op['cutting_minutes'] = chosen['timing'].get('cutting_minutes', 0.)
             op['total_minutes'] = chosen['timing']['total_minutes']
             op['path_source'] = 'fastest suitable path over work-bearing admitted centres'
@@ -1116,7 +1101,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
                 'point_mm': op_target_witness, 'detail': 'A target voxel centre was removed by the sweep.',
                 'severity': 'target cell removed', 'color': 'red',
                 'sampled_target_cells': op_target_removed})
-    if part.get('fixed_strategies'):
+    if part.get('fixed_strategies') or any(o.get('path_time_source') == 'stored turning polyline' for o in route):
         if part.get('_prune_empty_strategy_operations'):
             keep=[i for i,(source,op) in enumerate(zip(route,payload['operations']))
                   if source.get('type') not in ('roughing','milling') or op.get('removed_cells')!=0]

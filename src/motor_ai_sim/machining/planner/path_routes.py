@@ -37,17 +37,18 @@ def retime_frontiers(part, evaluate, rates, *, progress=None, reference_cache=No
     # lathe+mill cannot lose its slot to extra mill variants.
     routes.sort(key=lambda r:ranked[r['id']][0][1]['totals']['total_min'])
     seen=set()
-    deadline=time.perf_counter()+180.
+    deadline=time.perf_counter()+500.
 
     def measure(route, index, candidate, phase):
         item=copy.deepcopy(candidate)
         key=(route['id'],cutter_set(item))
         milling=any(o.get('type') in ('roughing','milling') for o in item['operations'])
-        if key in seen or (milling and len(evidence)>=4):
+        turning=any(str(o.get('type','')).startswith('turning') for o in item['operations'])
+        if key in seen or ((milling or turning) and len(evidence)>=4):
             return None
         seen.add(key)
         order_milling_stages(item['operations'])
-        if milling:
+        if milling or turning:
             trial=copy.deepcopy(part)
             chosen=next(r for r in trial['machine_routes'] if r['id']==route['id'])
             chosen['operations']=copy.deepcopy(item['operations'])
@@ -67,14 +68,14 @@ def retime_frontiers(part, evaluate, rates, *, progress=None, reference_cache=No
                 if progress:
                     progress(evidence)
                 return None
-            if any(not o.get('path_time_source') for o in chosen['operations'] if o.get('type') in ('roughing','milling')):
-                raise ValueError('Route timing requires every milling operation to have a built path')
+            if any(not o.get('path_time_source') for o in chosen['operations'] if o.get('type') in ('roughing','milling') or str(o.get('type','')).startswith('turning')):
+                raise ValueError('Route timing requires every milling/turning operation to have a built path')
             row.update(seconds=time.perf_counter()-started,minutes=chosen['totals']['total_min'])
             evidence.append(row)
             if progress:
                 progress(evidence)
             item['operations']=chosen['operations'];item['totals']=chosen['totals']
-            item['time_source']='timed milling paths; unchanged ancillary operations'
+            item['time_source']='timed milling and turning paths; unchanged ancillary operations'
             item['optimality_proven']=False
         item['bulk_rougher_count']=_bulk_rougher_count(item['operations'])
         item['milling_tool_ids']=_milling_ids(item['operations'])
@@ -87,7 +88,7 @@ def retime_frontiers(part, evaluate, rates, *, progress=None, reference_cache=No
         item=measure(route,index,proposed,'enriched')
         # Simplify while this measured class still has time available. Reserve
         # one slot for every remaining milling class before spending another.
-        remaining=sum(any(o.get('type') in ('roughing','milling')
+        remaining=sum(any(o.get('type') in ('roughing','milling') or str(o.get('type','')).startswith('turning')
                           for o in ranked[r['id']][0][1]['operations']) for r in routes[position+1:])
         if item and len(evidence)<4-remaining:
             simpler=simplify_intermediates(item,input_operations=proposed['operations'])

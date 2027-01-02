@@ -33,6 +33,19 @@ test('turning, drill and tap use stored path distance and feed, with pitch times
   await prepareOperationClocks([op],stock,new Uint16Array(24).fill(65535));const c=operationClock(op);close(c.seconds,10);close(c.at(3).pose.z,3);close(c.at(4).pose.z,4);assert.equal(c.at(10).tick,101);assert.equal(op.cutting_minutes,99);
  }
 });
+
+test('new turning table and clock share feed entries, rapids and one final allowance',async()=>{
+ const path=[[0,0,'cut'],[0,5,'cut'],[1,5,'retract'],[1,-5,'rapid'],[0,-5,'cut'],[0,0,'cut']].map(([x,z,kind],i)=>({x,y:0,z,kind,tick:1+i*20}));
+ for(const removed_cells of [100,0]){
+  const op={kind:'turning_rough',path,removed_cells,feed_mm_min:60,cutting_minutes:11/60,total_minutes:11.3/60+2.4,overhead_minutes:2.4,time_start_tick:1,time_end_tick:101};
+  await prepareOperationClocks([op],stock,new Uint16Array(24).fill(65535));
+  const c=operationClock(op);close(c.seconds,op.total_minutes*60);
+  assert.equal(c.segments.filter(s=>s.a===s.b).length,1);
+  close(c.at(5).pose.z,5);close(c.at(11.3+30).pose.z,0);
+  assert.equal(c.at(11.3+30).tick,100);assert.equal(c.at(c.seconds).tick,101);
+  const timeline=processTimeline([op,op],o=>operationClock(o)?.seconds);close(timeline.total,2*op.total_minutes*60);
+ }
+});
 test('missing raster field dimensions or feed leaves the existing clock available',async()=>{
  const op=raster();await prepareOperationClocks([op],{...stock,shape:null},new Uint16Array());assert.equal(operationClock(op),undefined);
  const drill={kind:'drilling',cutting_minutes:2,path:[{x:0,y:0,z:0},{x:0,y:0,z:5}]};await prepareOperationClocks([drill],stock,new Uint16Array(24));assert.equal(operationClock(drill),undefined);

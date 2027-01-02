@@ -16,6 +16,8 @@
         "finish_area_mm2_min": 4500.0, "chuckings": 2,
         "radial_stock_left_mm": 0.3, "profile_pitch_mm": 0.2,
         "finish_vc_m_min": 120.0, "finish_feed_mm_rev": 0.07,
+        "rough_feed_mm_rev": 0.10, "bore_feed_mm_rev": 0.10,
+        "feed_source": "Assumed feed per revolution; reduce only for spindle power",
         "rpm_cap": 3500.0}}
   },
   "currency": "EUR",
@@ -89,6 +91,9 @@
     "profile_pitch_mm": 0.2,
     "finish_vc_m_min": 200.0,
     "finish_feed_mm_rev": 0.08,
+    "rough_feed_mm_rev": 0.15,
+    "bore_feed_mm_rev": 0.10,
+    "feed_source": "Assumed aluminium rough external/facing and boring feed per revolution; reduce only for spindle power",
     "rpm_cap": 4000.0,
     "finish_rate_basis": "Assumed facing area rate = 1000*Vc*f/2 = 8000 mm2/min; cap by outer diameter at 4000 rpm. Cylinders use the same conservative facing-area rate."
   },

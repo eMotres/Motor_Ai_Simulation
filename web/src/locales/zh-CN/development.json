@@ -22,6 +22,7 @@
     "smallPlace_bore": "孔",
     "smallCutterPlace": "D{diameter} 用于：{count} 处{place}，{radius}Z{z} mm",
     "route_engraving": "雕刻",
+    "latheTool": "\u8f66\u5200",
     "engravingTool": "雕刻刀 / 激光",
     "engraving": "雕刻",
     "about": "约",

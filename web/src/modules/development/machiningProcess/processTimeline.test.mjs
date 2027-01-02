@@ -43,3 +43,11 @@ test('at speed 1 one second on the screen is one second of cutting, a setup chan
   assert.ok(Math.abs(timeline.advance(60/timeline.total,1.5,60)*timeline.total-91)<1e-6,'one second for the turn, half a second at 60');
   assert.equal(timeline.advance(.9,1000,60),1);
 });
+
+
+test('an unavailable path retains total table time including allowances',()=>{
+  const operation={setup_index:0,cutting_minutes:.067,total_minutes:2.477};
+  const timeline=processTimeline([operation],()=>undefined);
+  assert.equal(timeline.entries.length,1);
+  assert.ok(Math.abs(timeline.durations[0]-2.477*60)<1e-8);
+});

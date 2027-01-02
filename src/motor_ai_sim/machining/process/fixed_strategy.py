@@ -51,7 +51,7 @@ def feature_for(source, model, grid):
     if main:
         center = (np.asarray(main['axis_origin_mm']) @ grid.frame.T)[:2]
         radius = float(main.get('radius_mm') or 0)
-        p = np.asarray(main.get('center_mm', main['axis_origin_mm']))
+        p = np.asarray(main.get('center_mm', main['axis_origin_mm']), dtype=float)
         n = np.asarray(main.get('normal', [0, 0, 0]))
         radial = p-np.asarray(main['axis_origin_mm'])
         radial -= np.dot(radial, grid.frame[2])*grid.frame[2]
@@ -62,7 +62,32 @@ def feature_for(source, model, grid):
         center = np.asarray(source['feature_center_xy_mm'], float)
     if source.get('feature_radius_mm') is not None:
         radius = float(source['feature_radius_mm'])
-    return {'kind': kind, 'center_xy_mm': center.tolist(), 'radius_mm': radius}
+    # Floor operations often name planar faces only. The setup axis comes
+    # from all aligned analytic cylinders, including concentric inner walls.
+    groups = []
+    for face in model.get('faces', []):
+        if face.get('type') != 'Cylinder' or abs(float(np.dot(face.get('axis', [0,0,0]), grid.frame[2]))) <= .999:
+            continue
+        xy = (np.asarray(face['axis_origin_mm']) @ grid.frame.T)[:2]
+        group = next((g for g in groups if np.linalg.norm(xy-g['center_xy_mm']) <= grid.pitch*.25), None)
+        if group is None:
+            group = {'center_xy_mm':xy.tolist(), 'walls':[], 'area_mm2':0.}
+            groups.append(group)
+        radial = np.asarray(face.get('center_mm', face['axis_origin_mm']), dtype=float)-np.asarray(face['axis_origin_mm'])
+        radial -= np.dot(radial, grid.frame[2])*grid.frame[2]
+        internal = bool(face.get('internal', np.dot(radial, face.get('normal',[0,0,0])) < 0))
+        wall = {'radius_mm':float(face.get('radius_mm') or 0), 'internal':internal, 'span_rad':float(face.get('u_span_rad') or 2*math.pi)}
+        existing = next((w for w in group['walls'] if abs(w['radius_mm']-wall['radius_mm'])<grid.pitch*.25 and w['internal']==internal),None)
+        if existing:
+            existing['span_rad'] += wall['span_rad']
+        else:
+            group['walls'].append(wall)
+        group['area_mm2'] += float(face.get('area_mm2') or 0)
+    groups.sort(key=lambda g:g['area_mm2'], reverse=True)
+    if groups and main is None and source.get('feature_center_xy_mm') is None:
+        center = np.asarray(groups[0]['center_xy_mm'])
+    return {'kind': kind, 'center_xy_mm': center.tolist(), 'radius_mm': radius,
+            'round_centres':groups}
 
 
 def _runs(indices, mask):
@@ -139,13 +164,29 @@ def _round(mask, grid, feature, spacing, circular=False):
     rr = np.hypot(xx-center[0], yy-center[1])
     lo, hi = max(0., float(rr.min())), float(rr.max())
     if circular:
-        # One primary circular pass at the admitted wall. Coverage repair below
-        # handles interrupted features and any floor work in this operation.
-        desired = float(feature['center_path_radius_mm'])/grid.pitch if feature.get('center_path_radius_mm') else float(np.median(rr))
-        desired = min(hi, max(lo, desired))
-        angles = np.linspace(0, -2*math.pi, max(24, int(math.ceil(2*math.pi*desired/.65)))+1)
-        samples = np.rint(center+desired*np.column_stack((np.cos(angles), np.sin(angles)))).astype(int)
-        yield from _runs(samples, mask)
+        # Include every analytic wall that actually intersects this level,
+        # and both ends of each occupied radial band. Floors use ae spacing.
+        step = max(1., spacing/grid.pitch)
+        bins = np.unique(np.rint(rr).astype(int))
+        bands = np.split(bins, np.flatnonzero(np.diff(bins)>1)+1)
+        radii = []
+        for band in bands:
+            low, high = max(lo,float(band[0])), min(hi,float(band[-1]))
+            if high < low: low = high = float(np.median(rr))
+            radii.extend([low, high])
+            radii.extend(np.arange(low+step,high,step))
+        for wall in feature.get('walls', []):
+            desired = (wall['radius_mm']+(-feature['tool_radius_mm'] if wall['internal'] else feature['tool_radius_mm']))/grid.pitch
+            if desired >= 0 and np.min(np.abs(rr-desired)) <= 1.:
+                radii.append(float(rr[np.argmin(np.abs(rr-desired))]))
+        radii = sorted(set(round(r,6) for r in radii), reverse=True)
+        radii = [r for i,r in enumerate(radii) if i==0 or radii[i-1]-r>.75]
+        if feature['kind'] in ('bore','pocket'):
+            radii.sort(key=lambda r:abs(r-float(np.median(rr))))
+        for desired in radii:
+            angles = np.linspace(0, -2*math.pi, max(24, int(math.ceil(2*math.pi*desired/.65)))+1)
+            samples = np.rint(center+desired*np.column_stack((np.cos(angles), np.sin(angles)))).astype(int)
+            yield from _runs(samples, mask)
         return
     outward = feature['kind'] in ('bore', 'pocket')
     step = max(spacing/grid.pitch, 1.)
@@ -165,26 +206,33 @@ def _round(mask, grid, feature, spacing, circular=False):
 def build_path(tip, grid, source, feature, level_work):
     """Compare suitable path times only; encode and sweep only the winner."""
     finish = source.get('stage') == 'finish' or source.get('type') == 'milling'
-    round_feature = feature['kind'] in ('boss', 'bore', 'pocket', 'ring', 'round_face')
-    strategies = ['circular'] if finish and round_feature else ['linear_x', 'linear_y', 'contour']
+    round_feature = bool(feature.get('round_centres')) or feature['kind'] in ('boss', 'bore', 'pocket', 'ring', 'round_face')
+    strategies = (['circular'] if round_feature else ['contour']) if finish else ['linear_x', 'linear_y', 'contour']
     if round_feature and not finish:
-        strategies.append('spiral')
+        # Guarantee the concentric candidate; optional searches stay bounded.
+        strategies = ['circular', 'linear_x', 'linear_y', 'contour', 'spiral']
     if feature['kind'] == 'slot':
         strategies.append('slot')
     winner = None
     measured = {}
+    round_best = None
     for strategy in strategies:
         try:
             # Always obtain one usable path. Optional candidates have a small
             # build budget; expired candidates never reach the sweep or UI.
-            deadline = time.perf_counter()+1. if winner is not None else None
+            deadline = time.perf_counter()+1. if winner is not None and strategy!='linear_x' else None
             path = build_candidate(tip, grid, source, feature, level_work, strategy, deadline=deadline)
         except PathBudgetExceeded:
             continue
         minutes = path['timing']['total_minutes']
         measured[strategy] = minutes
+        if strategy in ('circular','spiral') and (round_best is None or minutes < round_best['timing']['total_minutes']):
+            round_best = path
         if winner is None or minutes < winner['timing']['total_minutes']-1e-10:
             winner = path
+    linear = [measured[k] for k in ('linear_x','linear_y') if k in measured]
+    if round_feature and not finish and round_best is not None and linear and round_best['timing']['total_minutes'] <= 1.1*min(linear):
+        winner = round_best
     if winner is None:
         raise PathBudgetExceeded('No suitable strategy could be built within the path budget')
     winner['encoded'] = encode_points(winner['primitives'], winner['timing'], frame=grid.frame.tolist()) if winner['primitives'] else None
@@ -246,31 +294,50 @@ def build_candidate(tip, grid, source, feature, level_work, strategy, *, deadlin
         start = len(primitives)
         stride = max(1, int(math.floor(spacing/grid.pitch)))
         if strategy in ('spiral', 'circular'):
-            radial = float(feature.get('radius_mm') or 0.)
-            path_radius = radial+(-radius if feature['kind'] in ('bore', 'pocket') else radius)
-            round_feature = dict(feature, center_path_radius_mm=path_radius if path_radius>0 else None)
-            runs = list(_round(mask, grid, round_feature, spacing, strategy == 'circular'))
-        elif strategy == 'contour':
-            runs = list(_boundary(mask))
+            groups = feature.get('round_centres') or [dict(feature, walls=[])]
+            # Offset features get their own local disks; all other work uses
+            # the main axis. Assignment is disjoint, including overlapping holes.
+            assigned = np.zeros(mask.shape, np.int32)
+            yy_all, xx_all = np.indices(mask.shape)
+            for index in reversed(range(1,len(groups))):
+                group = groups[index]
+                center = (np.asarray(group['center_xy_mm'])-grid.origin)/grid.pitch
+                local_walls = [w for w in group['walls'] if w.get('span_rad',2*math.pi)>=2*math.pi-.05 and (not w['internal'] or w['radius_mm']>=radius)]
+                if not local_walls:
+                    continue
+                reach = max(w['radius_mm']+(-radius if w['internal'] else radius) for w in local_walls)
+                assigned[np.hypot(xx_all-center[0],yy_all-center[1])*grid.pitch <= max(grid.pitch,reach)+grid.pitch] = index
+            runs = []
+            for index,group in enumerate(groups):
+                local = dict(feature, **{k:v for k,v in group.items() if k != 'kind'}, tool_radius_mm=radius)
+                if group.get('walls'):
+                    local['kind'] = 'bore' if all(w['internal'] for w in group['walls']) else 'boss'
+                runs.extend((run, strategy, local) for run in _round(mask & (assigned==index), grid, local, spacing, strategy=='circular'))
+        elif strategy in ('contour','slot'):
+            runs = [(run,'contour',feature) for run in _boundary(mask)]
         else:
-            runs = list(_linear(mask, stride, strategy != 'linear_y'))
-        # Ensure work-bearing centres lie within both ae and cutter radius.
-        points = np.concatenate(runs) if runs else np.empty((0, 2))
+            runs = [(run,'raster',feature) for run in _linear(mask, stride, strategy != 'linear_y')]
+        # Cover the remaining admitted centres by successive boundary contours.
+        # Only an explicitly Linear clearing operation may use straight rows.
+        points = np.concatenate([run for run,_,_ in runs]) if runs else np.empty((0,2))
         yy, xx = np.nonzero(mask)
-        target = np.column_stack((xx, yy))
-        limit = max(grid.pitch, min(spacing, radius))
-        distance = cKDTree(points).query(target, workers=1)[0]*grid.pitch if len(points) else np.full(len(target), np.inf)
+        target = np.column_stack((xx,yy))
+        limit = max(grid.pitch,min(spacing,radius))
+        distance = cKDTree(points).query(target,workers=1)[0]*grid.pitch if len(points) else np.full(len(target),np.inf)
         missing = np.zeros_like(mask)
-        missing[yy[distance > limit+1e-9], xx[distance > limit+1e-9]] = True
-        if missing.any():
-            # Only uncovered strips are added, never another full raster.
-            runs.extend(_linear(missing, max(1, int(limit/grid.pitch)), True))
-            points = np.concatenate(runs)
-            distance = cKDTree(points).query(target, workers=1)[0]*grid.pitch
-            missing[:] = False
-            missing[yy[distance > limit+1e-9], xx[distance > limit+1e-9]] = True
-            runs.extend(_linear(missing, 1, True))
-        for run in runs:
+        missing[yy[distance>limit+1e-9],xx[distance>limit+1e-9]] = True
+        cleanup_stride = max(1,int(limit/grid.pitch))
+        while missing.any():
+            if deadline is not None and time.perf_counter()>deadline:
+                raise PathBudgetExceeded()
+            extra = list(_linear(missing,cleanup_stride,True)) if strategy.startswith('linear_') else list(_boundary(missing))
+            cleanup_stride = 1
+            runs.extend((run,'raster' if strategy.startswith('linear_') else 'contour',feature) for run in extra)
+            points = np.concatenate(extra)
+            yy,xx = np.nonzero(missing)
+            covered = cKDTree(points).query(np.column_stack((xx,yy)),workers=1)[0]*grid.pitch <= limit+1e-9
+            missing[yy[covered],xx[covered]] = False
+        for run, pattern, run_feature in runs:
             xy = grid.origin+run*grid.pitch
             safe_tips = np.asarray(tip[run[:, 1], run[:, 0]], dtype=float)
             heights = safe_tips if height is None else np.maximum(float(height), safe_tips)
@@ -311,10 +378,10 @@ def build_candidate(tip, grid, source, feature, level_work, strategy, *, deadlin
                         append([*first[:2],entry_z], 'rapid',level)
                 # Bore entry descends on a full circle only where that circle
                 # stays admitted; otherwise this clipped piece needs a plunge.
-                center = np.asarray(feature['center_xy_mm'])
+                center = np.asarray(run_feature['center_xy_mm'])
                 entry_radius = float(np.linalg.norm(first[:2]-center))
                 helix = None
-                if not entry_done and feature['kind'] in ('bore', 'pocket') and entry_radius >= grid.pitch:
+                if not entry_done and run_feature['kind'] in ('bore', 'pocket') and entry_radius >= grid.pitch:
                     angle0 = math.atan2(first[1]-center[1], first[0]-center[0])
                     turns = max(1, int(math.ceil((entry_z-first[2])/max(grid.pitch, float(source.get('ap_mm') or 1.)))))
                     count = max(16, int(math.ceil(2*math.pi*entry_radius/grid.pitch*2))) * turns
@@ -342,8 +409,8 @@ def build_candidate(tip, grid, source, feature, level_work, strategy, *, deadlin
                     ii = np.minimum(low[:,0]+dx,high[:,0])
                     jj = np.minimum(low[:,1]+dy,high[:,1])
                     np.maximum(clearances, tip[jj,ii], out=clearances)
-            radii = np.linalg.norm(xy[1:]-feature['center_xy_mm'], axis=1)
-            factors = np.maximum(.01, radii/(radii+radius)) if feature['kind'] in ('bore','pocket') else np.ones(len(radii))
+            radii = np.linalg.norm(xy[1:]-run_feature['center_xy_mm'], axis=1)
+            factors = np.maximum(.01, radii/(radii+radius)) if run_feature['kind'] in ('bore','pocket') else np.ones(len(radii))
             # Emit the raise/traverse/lower sequence in arrays. Flat runs
             # discard zero-length raises and lowers in one vector operation.
             if len(xyz)>1:
@@ -358,7 +425,7 @@ def build_candidate(tip, grid, source, feature, level_work, strategy, *, deadlin
                 for index,a,b in zip(nonzero,starts_list,ends_list):
                     cutting=index%3==1
                     primitive={'kind':'line','motion':'cut' if cutting else 'plunge',
-                               'level':level,'start_mm':a,'end_mm':b}
+                               'level':level,'start_mm':a,'end_mm':b,'pattern':pattern}
                     if cutting and factors[index//3]!=1.:
                         primitive['feed_factor']=float(factors[index//3])
                     primitives.append(primitive)
@@ -372,7 +439,16 @@ def build_candidate(tip, grid, source, feature, level_work, strategy, *, deadlin
     timing = _line_timing(primitives, feed, float(source.get('plunge_feed_mm_min') or feed*.3)) if primitives else {
         'total_minutes': 0., 'records': []}
     cut_length = sum(row['length_mm'] for row in timing['records'] if row['motion'] == 'cut')
-    return {**selection, 'strategy': LABELS[strategy], 'strategy_axis': strategy[-1].upper() if strategy.startswith('linear_') else None,
+    pattern_lengths = {}
+    for primitive,row in zip(primitives,timing['records']):
+        if row['motion']=='cut':
+            pattern = primitive.get('pattern','link')
+            pattern_lengths[pattern] = pattern_lengths.get(pattern,0.)+row['length_mm']
+    straight_share = pattern_lengths.get('raster',0.)/cut_length if cut_length else 0.
+    if strategy in ('circular','spiral') and straight_share > .2:
+        raise ValueError('Round strategy contains more than 20 percent straight raster rows')
+    return {**selection, 'straight_rows_share':straight_share, 'cut_pattern_length_mm':pattern_lengths,
+            'strategy': LABELS[strategy], 'strategy_axis': strategy[-1].upper() if strategy.startswith('linear_') else None,
             'feature': feature, 'primitives': primitives, 'timing': timing,
             'encoded': None,
             'cut_length_mm': cut_length, 'length_mm': sum(row['length_mm'] for row in timing['records']),

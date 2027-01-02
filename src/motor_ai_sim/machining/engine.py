@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ENGINE_VERSION = "machining-engine-5.1"
+ENGINE_VERSION = "machining-engine-5.2"
 
 
 def build_candidate(step, output, rates, config=None, name=None, design_features=None):
@@ -61,7 +61,7 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     rates_data["catalogue_only"] = True
     rate_path = output / "rates.snapshot.json"
     rate_path.write_text(json.dumps(rates_data, sort_keys=True), encoding="utf-8")
-    part = build_part(output, output, rate_path)
+    part = build_part(output, output, rate_path, replay_setups=setups)
     _plain_verdict(part)
     part["engine_version"] = ENGINE_VERSION
     part["catalogue_sha256"] = digest(catalogue)
@@ -73,6 +73,12 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
     try:
         from .process import build_process, write_process
         from .process.artifact import describe_artifact
+        if any(route.get('feasible') and any(op.get('type') in ('roughing','milling')
+               for op in route.get('operations',[])) for route in part.get('machine_routes',[])):
+            from .planner.path_routes import retime_frontiers
+            reference={}
+            path_cache=retime_frontiers(part, lambda trial: build_process(trial, result, setups, model,
+                catalogue, rates_data, triangles=triangles), rates_data,reference_cache=reference)
         if cfg.get('defer_process'):
             replay_setups = []
             for index, setup in enumerate(setups):
@@ -91,8 +97,14 @@ def build_candidate(step, output, rates, config=None, name=None, design_features
             part['process'] = {'available': False,
                                'reason': 'Model-level selected route is pending; replay will be built after selection.'}
         else:
-            replay = build_process(part, result, setups, model, catalogue, rates_data,
-                                   triangles=triangles)
+            part['_strategy_reference_cache']=locals().get('reference',{})
+            part['_strategy_path_cache']=locals().get('path_cache',{})
+            try:
+                replay = build_process(part, result, setups, model, catalogue, rates_data,
+                                       triangles=triangles)
+            finally:
+                part.pop('_strategy_reference_cache',None)
+                part.pop('_strategy_path_cache',None)
             write_process(output / "process.json", replay)
             part["process"] = describe_artifact(output)
             part["process"]["route_id"] = replay.get("route_id")

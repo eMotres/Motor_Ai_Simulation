@@ -228,6 +228,9 @@ def select_model_routes(parts, cap=1.15, max_states=4096, catalogue=None):
         route["unknown_tool_count"] = route["totals"].get("missing_tool_count", 0)
         _route_colours(route)
         part["selected_machine_route"] = route["id"]
+        if route.get('path_cost_basis'):
+            from .planner.path_routes import refresh_path_cost
+            refresh_path_cost(part, route)
         comparison = {"part_id": part.get("id"), "fastest_machine_min": fastest,
                       "selected_machine_min": choice["time"], "time_limit_min": fastest * cap,
                       "growth_pct": 100 * (choice["time"] / fastest - 1) if fastest else 0.,

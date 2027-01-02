@@ -241,6 +241,19 @@ def _path_poses(points, pitch):
 
 def _full_center_poses(motion):
     """Stream exact admitted checker centres and their removal-clock ticks."""
+    if 'timed_path' in motion:
+        path = motion['timed_path']
+        frame = np.asarray(motion['grid'].frame)
+        total = path['timing']['total_minutes']
+        lo, span = motion['start_tick'], motion['tick_span']
+        for segment, clock in zip(path['primitives'], path['timing']['records']):
+            a, b = np.asarray(segment['start_mm']), np.asarray(segment['end_mm'])
+            count = max(1, int(math.ceil(np.linalg.norm(b-a)/motion['grid'].pitch)))
+            for index in range(count+1):
+                fraction=index/count
+                minute=clock['start_min']+fraction*(clock['end_min']-clock['start_min'])
+                yield (a+fraction*(b-a))@frame, int(lo+min(span-1,math.ceil(minute/max(total,1e-12)*span)))
+        return
     grid, tip = motion.get("grid"), np.asarray(motion.get("tip"), dtype=float)
     if grid is None or tip.ndim != 2 or not tip.size:
         return
@@ -344,7 +357,7 @@ def assembly_contacts(operations, route, catalogue, setups, stock_initial, remov
 
         path = (operation or {}).get("path") or []
         pose_iterators = []
-        display_iter = _path_poses(path, pitch)
+        display_iter = None if motion and 'timed_path' in motion else _path_poses(path, pitch)
         if display_iter is not None:
             pose_iterators.append(display_iter)
         if motion:

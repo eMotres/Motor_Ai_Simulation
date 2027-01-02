@@ -1,9 +1,10 @@
 import { decodeFullTipMap, rasterWalk, rawFractionForTimedMotion, type DecodedFullTipMap, type FullPathSpec } from './processReplay';
 import type { Trail } from './processTrail';
+import {decodeTimedPolyline, type TimedPolyline} from './processPointCodec';
 
 type Point = {x:number;y:number;z:number};
 type PathPoint = Point & {kind?:string;tick?:number;time_tick?:number};
-export type ClockOperation = {path:PathPoint[];kind?:string;feed_mm_min?:number;pitch_mm?:number;thread_pitch_mm?:number;rpm?:number;spindle_rpm?:number;cutting_minutes:number;total_minutes?:number|null;removed_cells?:number|null;time_start_tick?:number;time_end_tick?:number;motion_clock?:Array<[number,number]>;full_path_spec?:FullPathSpec;tool?:{dimensions_mm?:Record<string,number|null>}};
+export type ClockOperation = {path:PathPoint[];kind?:string;feed_mm_min?:number;pitch_mm?:number;thread_pitch_mm?:number;rpm?:number;spindle_rpm?:number;cutting_minutes:number;total_minutes?:number|null;removed_cells?:number|null;time_start_tick?:number;time_end_tick?:number;motion_clock?:Array<[number,number]>;full_path_spec?:FullPathSpec;strategy_path?:TimedPolyline|null;strategy_id?:string;overhead_minutes?:number;tool?:{dimensions_mm?:Record<string,number|null>}};
 export type ClockSegment = {a:Point;b:Point;start:number;end:number;tick0:number;tick1:number;rank0:number;rank1:number;rapid:boolean};
 export type OperationClock = {seconds:number;segments:ClockSegment[];map?:DecodedFullTipMap;empty:boolean;at:(seconds:number)=>{tick:number;pose:Point|undefined;rapid:boolean;rank:number};trail:()=>Trail};
 type Stock = {shape:number[]|null;origin_mm:number[]|null;pitch_mm:number|null;encoding:string};
@@ -21,10 +22,10 @@ function timedFraction(op:ClockOperation,raw:number):number {
   return 1;
 }
 
-function makeClock(op:ClockOperation,segments:ClockSegment[],first:Point|undefined,empty=false):OperationClock {
-  const seconds=segments.at(-1)?.end??.5,startTick=op.time_start_tick??op.full_path_spec?.regeneration?.start_tick??0,endTick=op.time_end_tick??op.full_path_spec?.regeneration?.end_tick??startTick;
+function makeClock(op:ClockOperation,segments:ClockSegment[],first:Point|undefined,empty=false,duration?:number):OperationClock {
+  const seconds=duration??segments.at(-1)?.end??.5,startTick=op.time_start_tick??op.full_path_spec?.regeneration?.start_tick??0,endTick=op.time_end_tick??op.full_path_spec?.regeneration?.end_tick??startTick;
   return {seconds,segments,empty,at(time){
-    if(time>=seconds)return {tick:endTick,pose:segments.at(-1)?.b??first,rapid:empty,rank:segments.at(-1)?.rank1??0};
+    if(time>=seconds-1e-9)return {tick:endTick,pose:segments.at(-1)?.b??first,rapid:empty,rank:segments.at(-1)?.rank1??0};
     if(!segments.length)return {tick:startTick-1,pose:first,rapid:true,rank:0};
     let lo=0,hi=segments.length;while(lo<hi){const m=(lo+hi)>>>1;if(segments[m].end<=time)lo=m+1;else hi=m;}
     const s=segments[Math.min(lo,segments.length-1)],f=Math.max(0,Math.min(1,(time-s.start)/(s.end-s.start)));
@@ -44,6 +45,22 @@ function append(segments:ClockSegment[],a:Point,b:Point,feed:number,rapid:boolea
 
 /** Small replacement boundary for future producer-supplied timed paths. */
 export function operationClock(op:ClockOperation):OperationClock|undefined {return prepared.get(op);}
+
+async function producerClock(op:ClockOperation):Promise<OperationClock> {
+  const encoded=op.strategy_path,points=encoded?await decodeTimedPolyline(encoded):[];
+  const world=(p:number[]):Point=>{const f=encoded!.frame;return {x:p[0]*f[0][0]+p[1]*f[1][0]+p[2]*f[2][0],y:p[0]*f[0][1]+p[1]*f[1][1]+p[2]*f[2][1],z:p[0]*f[0][2]+p[1]*f[1][2]+p[2]*f[2][2]};};
+  const first=encoded?world(encoded.start_mm):op.path[0],lo=op.time_start_tick??0,hi=op.time_end_tick??lo+1,total=encoded?.total_minutes??0;
+  let a=first,previous=0;const segments:ClockSegment[]=[];
+  const tick=(minute:number)=>Math.min(hi-1,lo+Math.max(1,(hi-lo)*minute/Math.max(total,1e-12)));
+  for(let i=0;i<points.length;i++){
+    const p=points[i],b=world(p.xyz);
+    if(a&&p.minute>previous)segments.push({a,b,start:previous*60,end:p.minute*60,tick0:tick(previous),tick1:tick(p.minute),rank0:i,rank1:i+1,rapid:p.motion===1});
+    a=b;previous=p.minute;
+  }
+  const overhead=Math.max(0,op.overhead_minutes??0)*60;
+  if(overhead>0&&a)segments.push({a,b:a,start:previous*60,end:previous*60+overhead,tick0:hi-1,tick1:hi-1,rank0:points.length,rank1:points.length,rapid:true});
+  return makeClock(op,segments,first,!points.length,Math.max(.001,(total+(op.overhead_minutes??0))*60));
+}
 
 function storedClock(op:ClockOperation):OperationClock|undefined {
   if(op.removed_cells===0)return makeClock(op,[],op.path[0],true);
@@ -128,7 +145,7 @@ function* millingClock(op:ClockOperation,map:DecodedFullTipMap,stock:Stock,index
   const lift=(p:Point)=>{const h=a[6]*p.x+a[7]*p.y+a[8]*p.z,d=Math.max(0,safe-h);return {x:p.x+d*a[6],y:p.y+d*a[7],z:p.z+d*a[8]};};
   let previous:Point|undefined,previousTick=walk.start-1,previousRank=0;
   for(const [from,to] of runs){
-    const first=walk.pointAt(from),tick0=timedTick(from);
+    const first=walk.pointAt(from);
     if(previous){const up=lift(previous),over=lift(first);append(segments,previous,up,feed,true,previousTick,previousTick,previousRank,previousRank);append(segments,up,over,feed,true,previousTick,previousTick,previousRank,from);append(segments,over,first,feed,true,previousTick,previousTick,from,from);}
     else append(segments,lift(first),first,feed,true,walk.start-1,walk.start-1,from,from);
     for(let rank=from+1;rank<=to;rank++)append(segments,walk.pointAt(rank-1),walk.pointAt(rank),feed,false,timedTick(rank-1),timedTick(rank),rank-1,rank);
@@ -149,7 +166,8 @@ export async function prepareOperationClocks(operations:ClockOperation[],stock:S
   const clocks=new Map<ClockOperation,OperationClock>();
   for(const op of operations){
     let clock:OperationClock|undefined;
-    if(op.full_path_spec?.tip_map){const map=await decodeFullTipMap(op.full_path_spec);if(map)clock=await drain(millingClock(op,map,stock,index),yieldControl,cancelled);}
+    if(op.strategy_id)clock=await producerClock(op);
+    else if(op.full_path_spec?.tip_map){const map=await decodeFullTipMap(op.full_path_spec);if(map)clock=await drain(millingClock(op,map,stock,index),yieldControl,cancelled);}
     else clock=storedClock(op);
     if(clock)clocks.set(op,clock);
   }

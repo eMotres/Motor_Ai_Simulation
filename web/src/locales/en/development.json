@@ -1,5 +1,17 @@
 {
   "machining": {
+    "strategy": "Strategy",
+    "strategy_linear_clearing": "Linear clearing",
+    "strategy_circular": "Circular",
+    "strategy_spiral": "Spiral",
+    "strategy_helical_bore": "Helical bore",
+    "strategy_contour": "Contour",
+    "strategy_slot": "Slot",
+    "strategyCandidate": "{strategy}: {minutes} min",
+    "strategyRejected": "{strategy}: {minutes} min (rejected: {reason})",
+    "strategyRejectedNoTime": "{strategy}: time unavailable (rejected: {reason})",
+    "strategyRejectedDefault": "not eligible",
+    "strategyUnknown": "Unknown strategy",
     "smallPlace_recess_one": "recess",
     "smallPlace_inner_corner_one": "inner corner",
     "smallPlace_half_round_notch_one": "half-round notch",

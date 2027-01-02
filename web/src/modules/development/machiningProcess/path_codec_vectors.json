@@ -1,0 +1,193 @@
+{
+  "encoded": {
+    "schema_version": 1,
+    "encoding": "zlib+path-records-v1",
+    "count": 5,
+    "stride_bytes": 136,
+    "data_base64": "eNpjYGTAA0QcUGl0cWIBVL3DfIdqkXXuD6tS7GEycD4TPvNxuYNUANMf6TBrJgistIfZ/6gKxFgFdBcTEf6UINkdEPteQv39AUpXOqDbrxXTf+irxhp7RgZGIuwj7A4JXZeQ34qSGOF3SdG4vuamE4R/oMlBSl180n7RDXD79a/GFVtp7bNnYkB2CdHuOIDdHZoH0N0R5cbIqn87yGHiy6vfHPc3Oei0dFRcFT8At//IO/NNn3TO2wMA5WFUGA==",
+    "frame": [
+      [
+        1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "timing": {
+      "total_minutes": 0.24355920507502138
+    }
+  },
+  "primitives": [
+    {
+      "kind": "line",
+      "motion": "rapid",
+      "level": 0,
+      "start_mm": [
+        0.0,
+        0.0,
+        5.0
+      ],
+      "end_mm": [
+        5.0,
+        0.0,
+        5.0
+      ]
+    },
+    {
+      "kind": "line",
+      "motion": "plunge",
+      "level": 0,
+      "start_mm": [
+        5.0,
+        0.0,
+        5.0
+      ],
+      "end_mm": [
+        5.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "kind": "line",
+      "motion": "cut",
+      "level": 0,
+      "start_mm": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "end_mm": [
+        6.0,
+        0.0,
+        0.0
+      ],
+      "feed_factor": 0.8
+    },
+    {
+      "kind": "arc",
+      "motion": "cut",
+      "level": 0,
+      "start_mm": [
+        6.0,
+        0.0,
+        0.0
+      ],
+      "end_mm": [
+        6.0,
+        0.0,
+        0.0
+      ],
+      "center_xy_mm": [
+        0.0,
+        0.0
+      ],
+      "sweep_rad": 6.283185307179586,
+      "contact_radius_mm": 5.0
+    },
+    {
+      "kind": "helix",
+      "motion": "cut",
+      "level": 1,
+      "start_mm": [
+        6.0,
+        0.0,
+        0.0
+      ],
+      "end_mm": [
+        6.0,
+        0.0,
+        -2.0
+      ],
+      "center_xy_mm": [
+        0.0,
+        0.0
+      ],
+      "sweep_rad": -12.566370614359172,
+      "contact_radius_mm": 5.0
+    }
+  ],
+  "timing": {
+    "cutting_length_mm": 114.12385668870142,
+    "plunge_length_mm": 5.0,
+    "rapid_length_mm": 5.0,
+    "path_length_mm": 124.12385668870142,
+    "cutting_minutes": 0.19105920507502136,
+    "plunge_minutes": 0.05,
+    "rapid_minutes": 0.0025,
+    "total_minutes": 0.24355920507502138,
+    "records": [
+      {
+        "motion": "rapid",
+        "level": 0,
+        "length_mm": 5.0,
+        "feed_mm_min": 2000.0,
+        "minutes": 0.0025,
+        "start_min": 0.0,
+        "end_min": 0.0025
+      },
+      {
+        "motion": "plunge",
+        "level": 0,
+        "length_mm": 5.0,
+        "feed_mm_min": 100.0,
+        "minutes": 0.05,
+        "start_min": 0.0025,
+        "end_min": 0.052500000000000005
+      },
+      {
+        "motion": "cut",
+        "level": 0,
+        "length_mm": 1.0,
+        "feed_mm_min": 400.0,
+        "minutes": 0.0025,
+        "start_min": 0.052500000000000005,
+        "end_min": 0.05500000000000001
+      },
+      {
+        "motion": "cut",
+        "level": 0,
+        "length_mm": 37.69911184307752,
+        "feed_mm_min": 600.0,
+        "minutes": 0.06283185307179587,
+        "start_min": 0.05500000000000001,
+        "end_min": 0.11783185307179588
+      },
+      {
+        "motion": "cut",
+        "level": 1,
+        "length_mm": 75.4247448456239,
+        "feed_mm_min": 599.907209082785,
+        "minutes": 0.1257273520032255,
+        "start_min": 0.11783185307179588,
+        "end_min": 0.24355920507502138
+      }
+    ]
+  },
+  "frame": [
+    [
+      1.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ]
+}

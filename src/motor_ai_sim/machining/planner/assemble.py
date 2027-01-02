@@ -84,7 +84,7 @@ def qualify_gear_tooth_issues(issues, model):
             continue
     return qualified
 
-def build_part(source,out,rates_path):
+def build_part(source,out,rates_path,*,replay_setups=None):
     start=time.perf_counter();source,out=Path(source),Path(out);rates_path=Path(rates_path)
     c=json.loads((source/'check.json').read_text());m=json.loads((source/'geometry.json').read_text());rates=json.loads(rates_path.read_text())
     assert c['input_sha256']==m['input_sha256'] and c['analysis_complete'],'Stale or incomplete geometry'
@@ -332,7 +332,7 @@ def build_part(source,out,rates_path):
         p['annular_groove_reviews']=c['annular_groove_reviews']
     p=route(p,c,m,t,rates)
     from .machine_routes import add_machine_routes
-    p=add_machine_routes(p,c,m,w,source,rates)
+    p=add_machine_routes(p,c,m,w,source,rates,triangles=t,replay_setups=replay_setups)
     selected_machine=next((r for r in p.get('machine_routes',[]) if r['id']==p.get('selected_machine_route')),None)
     omitted=([o for o in selected_machine['operations'] if o.get('cutting_min') is None] if selected_machine else
              [o for o in p.get('route',[]) if o.get('time_source')=='unestimated' and o.get('type')!='gear_cutting'])

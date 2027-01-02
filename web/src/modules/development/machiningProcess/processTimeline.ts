@@ -13,7 +13,7 @@ export function playableOperations<T extends TimedOperation>(operations:readonly
 export function processTimeline<T extends TimedOperation>(operations:readonly T[],clockSeconds?:(op:T)=>number|undefined) {
   const entries=clockSeconds?operations.filter(op=>clockSeconds(op)!==undefined||playableOperations([op]).length):playableOperations(operations);
   const turns:number[]=entries.map((op,i)=>i>0&&op.setup_index!==entries[i-1].setup_index?1:0);
-  const durations:number[]=entries.map(op=>clockSeconds?.(op)??Math.max(.0001,op.cutting_minutes||op.total_minutes||.01)*60);
+  const durations:number[]=entries.map(op=>clockSeconds?.(op)??Math.max(.0001,op.total_minutes??op.cutting_minutes??.01)*60);
   const total=durations.reduce((a,b)=>a+b,0)+turns.reduce((a,b)=>a+b,0);
   const marks:number[]=[];let elapsed=0;
   for(let i=0;i<entries.length;i++){elapsed+=turns[i];marks.push(total?elapsed/total:0);elapsed+=durations[i];}

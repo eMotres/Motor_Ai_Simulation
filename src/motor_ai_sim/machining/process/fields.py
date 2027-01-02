@@ -1042,7 +1042,7 @@ def populate_replay(payload, part, result, setups, model, catalogue, rates, *,
             op['strategy_path'] = chosen['encoded']
             op.pop('full_path_spec', None)
             op['path_timing'] = {k: v for k, v in chosen['timing'].items() if k != 'records'}
-            op['path_audit'] = audit
+            op['path_audit'] = dict(audit, straight_rows_share=chosen['straight_rows_share'], cut_pattern_length_mm=chosen['cut_pattern_length_mm'])
             op['cutting_minutes'] = chosen['timing'].get('cutting_minutes', 0.)
             op['total_minutes'] = chosen['timing']['total_minutes']
             op['path_source'] = 'fastest suitable path over work-bearing admitted centres'

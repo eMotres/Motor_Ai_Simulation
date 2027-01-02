@@ -22,6 +22,7 @@
     "smallPlace_bore": "bores",
     "smallCutterPlace": "D{diameter} for: {count} {place}, {radius}Z{z} mm",
     "route_engraving": "Engraving",
+    "latheTool": "Lathe tool",
     "engravingTool": "Engraving cutter / laser",
     "engraving": "Engraving",
     "parts": "Parts",

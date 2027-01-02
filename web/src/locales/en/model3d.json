@@ -195,6 +195,7 @@
     "open": "Open",
     "edit": "Edit",
     "desktop": "Open in SolidCraft",
+    "desktopTipParts": "Opens the newest version of this assembly in the program on your computer: its own parts only ({{count}} linked models are not in the file, edit each in its own model). Every save there becomes a new version here, the linked models stay linked.",
     "desktopTip": "Opens the newest version in the program on your computer. Every save there becomes a new version here. Works only on a computer with the AeroStator helper.",
     "askAgain": "Ask for the right again",
     "editingElsewhere": "Editing went on in another window",
